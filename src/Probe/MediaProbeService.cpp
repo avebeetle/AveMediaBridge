@@ -1530,6 +1530,14 @@ static FastProbeResult runFastProbeImpl(
         audioStream->codecpar->initial_padding = 1;
     applyFastFrameCountPolicies(result, source, audioStream, true);
     auto& doc = result.document;
+    if (!source.isStable() && doc.hasVideoTrack && audioStream && audioStream->codecpar &&
+        audioStream->codecpar->codec_id == AV_CODEC_ID_AAC &&
+        doc.decodedSampleFramesSource == "format_duration_estimate" &&
+        result.totalPresentation.trust == PresentationTotalTrust::Unknown) {
+        // The optional loading ruler is the only consumer of this separate scan.
+        // Reuse its header/stream selection criteria without running the scan.
+        doc.matroskaAacLoadingExtentScanEligible = eligibleForCombinedMatroskaScan(path, context).eligible;
+    }
     if (result.totalPresentation.trust != PresentationTotalTrust::SampleExact &&
         !result.totalPresentation.conflict && doc.decodedSampleFramesKind != "exact") {
         const auto track = probeMatroskaVorbisTrack(context, audioStream);

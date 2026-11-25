@@ -71,6 +71,13 @@ def check_video_inventory(root, media, ff, probe):
         facts = json.loads(document.read_text(encoding='utf-8-sig'))
         assert [s['mediaType'] for s in facts['streams']] == types, source.name
         assert facts.get('hasVideoTrack') is has_video, (source.name, facts.get('hasVideoTrack'))
+        assert facts.get('matroskaAacLoadingExtentScanEligible', False) is (source == media), source.name
+
+    indexed = root / 'indexed.mp4'
+    ff('-i', str(media), '-map', '0:a', '-c', 'copy', str(indexed))
+    document = root / 'indexed.json'
+    assert probe(str(indexed), str(document)) == 0
+    assert not json.loads(document.read_text(encoding='utf-8-sig')).get('matroskaAacLoadingExtentScanEligible')
 
 
 def main(dll_path, ffmpeg_dir, ffmpeg):

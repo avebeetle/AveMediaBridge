@@ -119,6 +119,9 @@ bool writeProbeJson(
     if (!document.streams.empty()) {
         json << "  \"hasVideoTrack\": " << (document.hasVideoTrack ? "true" : "false") << ",\n";
     }
+    if (document.matroskaAacLoadingExtentScanEligible) {
+        json << "  \"matroskaAacLoadingExtentScanEligible\": true,\n";
+    }
     json << "  \"bestAudioStreamIndex\": " << document.bestAudioStreamIndex << ",\n";
     json << "  \"selectedAudioStreamIndex\": " << document.selectedAudio.index << ",\n";
     json << "  \"containerFormat\": " << jsonString(document.containerFormat) << ",\n";
