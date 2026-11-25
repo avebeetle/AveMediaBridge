@@ -1807,6 +1807,11 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             result.error = "The file ends inside the selected DVD audio packet.";
             return result;
         }
+        if (!source.isStable() && !result.presentationBudgetKnown &&
+            Probe::endsInsideSelectedMatroskaAacBlock(formatContext, audioStream)) {
+            result.error = "The file ends inside a block of the selected Matroska AAC track.";
+            return result;
+        }
         ret = avcodec_send_packet(decoderContext, nullptr);
         if (ret < 0 && ret != AVERROR_EOF) {
             result.error = "decoder flush send failed: " + ffErrorString(ret);

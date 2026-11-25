@@ -80,6 +80,69 @@ def check_video_inventory(root, media, ff, probe):
     assert not json.loads(document.read_text(encoding='utf-8-sig')).get('matroskaAacLoadingExtentScanEligible')
 
 
+def check_truncated_blocks(root, media, native_pcm, importer, get_error, ff):
+    raw = media.read_bytes()
+    segment = next(e for e in elements(raw, 0, len(raw)) if e[0] == 0x18538067)
+    clusters = [e for e in elements(raw, *segment[2:]) if e[0] == 0x1f43b675]
+    blocks = [e for cluster in clusters for e in elements(raw, *cluster[2:]) if e[0] == 0xa3]
+    audio = [e for e in blocks if raw[e[2]] == 0x82]
+    last = audio[-1]
+    video = next(e for e in blocks if e[1] >= last[3] and raw[e[2]] == 0x81)
+    def verify(name, data, cut_selected, expected_pcm=None):
+        path, dest = root / (name + '.mkv'), root / (name + '-out')
+        path.write_bytes(data)
+        rc = importer(str(path), str(dest))
+        reason = C.create_unicode_buffer(1024)
+        get_error(reason, len(reason))
+        assert ('ends inside a block of the selected' in reason.value) == cut_selected, (name, rc, reason.value)
+        if cut_selected:
+            assert rc and not (dest / 'original_f32.bin').exists(), name
+        if expected_pcm is not None:
+            assert not rc and (dest / 'original_f32.bin').read_bytes() == expected_pcm, (name, reason.value)
+
+    verify('audible-tail', raw[:last[2]+6], True)
+    verify('track-id-missing', raw[:last[2]], False)
+    verify('after-selected', raw[:last[3]], False, native_pcm)
+    verify('picture-only-tail', raw[:video[2]+10], False, native_pcm)
+    verify('final-cues-only', raw[:-1], False, native_pcm)
+    verify('two-byte-track-id', raw[:last[2]] + bytes([0x40, 2]), True)
+    verify('partial-track-id', raw[:last[2]] + bytes([0x40]), False)
+    def unknown_size(data, at, width):
+        return data[:at] + ((1 << (width*7+1))-1).to_bytes(width,'big') + data[at+width:]
+    segment_at = segment[1] + 4
+    stream = unknown_size(raw, segment_at, segment[2]-segment_at)
+    verify('streaming-segment', stream, False, native_pcm)
+    verify('streaming-segment-tail', stream[:last[2]+6], False)
+    cluster = next(c for c in clusters if c[2] <= last[1] < c[3])
+    cluster_at = cluster[1]+4
+    stream = unknown_size(stream, cluster_at, cluster[2]-cluster_at)
+    verify('streaming-cluster', stream, False, native_pcm)
+    verify('streaming-cluster-tail', stream[:last[2]+6], False)
+    at = segment[1] + 4
+    verify('unknown-segment', unknown_size(raw, at, segment[2]-at), False, native_pcm)
+    cluster = next(c for c in clusters if c[2] <= last[1] < c[3])
+    at = cluster[1] + 4
+    verify('unknown-cluster', unknown_size(raw, at, cluster[2]-at)[:last[2]+6], False)
+
+    # A finite partial BlockGroup with a finite Block has the same identity proof.
+    # A truncated Group with no Block header cannot establish selected-track loss.
+    group_size = last[3]-last[1]
+    assert group_size < 16383
+    group = raw[:last[1]] + bytes([0xa0]) + (0x4000|group_size).to_bytes(2,'big')
+    verify('nested-block', group + bytes([0xa1]) + raw[last[1]+1:last[2]+6], True)
+    verify('nested-header-only', group, False)
+
+    # Two identical audio tracks cannot be distinguished by codec or channel count.
+    multi = root / 'multi.mkv'
+    ff('-i',str(media),'-map','0:v','-map','0:a','-map','0:a','-c','copy',str(multi))
+    data = multi.read_bytes()
+    seg = next(e for e in elements(data,0,len(data)) if e[0]==0x18538067)
+    all_blocks = [b for c in elements(data,*seg[2:]) if c[0]==0x1f43b675
+                  for b in elements(data,*c[2:]) if b[0]==0xa3]
+    other = [b for b in all_blocks if data[b[2]]==0x83][-1]
+    verify('other-audio', data[:other[2]+6], False, native_pcm)
+
+
 def main(dll_path, ffmpeg_dir, ffmpeg):
     cancel_type = C.CFUNCTYPE(C.c_int, C.c_void_p)
     with os.add_dll_directory(ffmpeg_dir):
@@ -165,6 +228,7 @@ def main(dll_path, ffmpeg_dir, ffmpeg):
                 raise AssertionError(f'{source.name}: {reason.value}')
             native_pcm.append((output / 'original_f32.bin').read_bytes())
         assert len(native_pcm[0]) == frames * 8 and native_pcm[0] == native_pcm[1]
+        check_truncated_blocks(root, media, native_pcm[0], importer, get_error, ff)
 
         # With no picture track, the same large duration is still subject to
         # the existing disk preflight. No large file is written by this test.

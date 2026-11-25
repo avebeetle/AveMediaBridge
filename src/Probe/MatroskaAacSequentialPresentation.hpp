@@ -14,6 +14,10 @@ namespace AveMediaBridge::Probe {
 
 constexpr std::size_t kMatroskaAacSequentialReadBufferBytes = 256U * 1024U;
 
+// Called at demux EOF. Returns true only when a finite block positively bound
+// to the selected audio track declares missing bytes in the physical file.
+bool endsInsideSelectedMatroskaAacBlock(AVFormatContext* format, const AVStream* selected);
+
 enum class MatroskaAacSequentialStatus {
     Exact,
     UnsupportedEarly,

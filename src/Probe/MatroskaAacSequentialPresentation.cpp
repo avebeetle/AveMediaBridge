@@ -938,6 +938,127 @@ bool parseCluster(
 
 }  // namespace
 
+bool endsInsideSelectedMatroskaAacBlock(AVFormatContext* format, const AVStream* selected) {
+    if (!format || !format->iformat || !format->iformat->name ||
+        std::strcmp(format->iformat->name, "matroska,webm") != 0 ||
+        !selected || !selected->codecpar || selected->codecpar->codec_id != AV_CODEC_ID_AAC ||
+        selected->codecpar->profile != AV_PROFILE_AAC_LOW) return false;
+    const auto* codec = selected->codecpar;
+    auto* io = format->pb;
+    if (!io || !(io->seekable & AVIO_SEEKABLE_NORMAL) || !codec->extradata || codec->extradata_size <= 0)
+        return false;
+    unsigned audioCount = 0;
+    bool video = false;
+    for (unsigned i = 0; i < format->nb_streams; ++i) {
+        const auto* stream = format->streams[i];
+        if (!stream || !stream->codecpar) continue;
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) ++audioCount;
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC))
+            video = true;
+    }
+    if (!video || (audioCount != 1 && selected->id <= 0)) return false;
+    const auto size = avio_size(io);
+    if (size < 12) return false;
+    using Count = std::uint64_t;
+    const auto physical = static_cast<Count>(size);
+    // Unbuffered exact reads on the already-open input. No pathname reopen,
+    // demux restart or scan through media payload. No later demux read occurs.
+    struct RestoreDirect {
+        AVIOContext* io;
+        int old;
+        ~RestoreDirect() { io->direct = old; }
+    } restore{io, io->direct};
+    io->direct = 1;
+    unsigned remainingReads = 192;
+    std::size_t remainingBytes = 32 * 1024;
+    auto read = [&](Count pos, std::uint8_t* out, std::size_t count) {
+        if (!remainingReads || !count || count > remainingBytes || pos >= physical || count > physical - pos)
+            return false;
+        --remainingReads;
+        remainingBytes -= count;
+        const auto target = static_cast<std::int64_t>(pos);
+        return avio_seek(io, target, SEEK_SET) == target && avio_read(io, out, static_cast<int>(count)) == count;
+    };
+    struct Element { Count id, start, end; };
+    auto header = [&](Count at, Count parentEnd, Element& element) {
+        std::uint8_t raw[12];
+        if (at >= physical || at >= parentEnd) return false;
+        const auto bytes = static_cast<std::size_t>((std::min)({Count{sizeof(raw)}, physical-at, parentEnd-at}));
+        if (!read(at, raw, bytes)) return false;
+        const auto id = readMemoryVint(raw, bytes, 0, true);
+        const auto size = readMemoryVint(raw, bytes, id.length, false);
+        if (!id.valid || id.length > 4 || !size.valid || size.unknown) return false;
+        const auto start = at + id.length + size.length;
+        if (size.value > parentEnd-start) return false;
+        element = {id.value, start, start+size.value};
+        return true;
+    };
+
+    constexpr auto addressLimit = static_cast<Count>((std::numeric_limits<std::int64_t>::max)());
+    Element ebml{}, segment{};
+    if (!header(0, addressLimit, ebml) || ebml.id != ID_EBML ||
+        !header(ebml.end, addressLimit, segment) || segment.id != ID_SEGMENT || segment.end <= physical)
+        return false;
+
+    Count selectedNumber = 0;
+    Element cluster{};
+    for (Count at = segment.start; at < physical;) {
+        Element item{};
+        if (!header(at, segment.end, item)) return false;
+        if (item.end > physical) {
+            if (item.id != ID_CLUSTER || !selectedNumber) return false;
+            cluster = item;
+            break;
+        }
+        if (item.id == ID_TRACKS) {
+            if (selectedNumber || item.end-item.start > remainingBytes) return false;
+            std::vector<std::uint8_t> data(static_cast<std::size_t>(item.end-item.start));
+            std::vector<SequentialTrackInfo> tracks;
+            if (!read(item.start, data.data(), data.size()) || !parseTracksPayload(data, tracks)) return false;
+            std::unordered_set<Count> numbers, uids;
+            unsigned parsedAudio = 0;
+            for (const auto& track : tracks) {
+                if (!numbers.insert(track.trackNumber).second || !uids.insert(track.trackUid).second) return false;
+                if (track.trackType != 2) continue;
+                ++parsedAudio;
+                if (selected->id > 0 && track.trackNumber != static_cast<Count>(selected->id)) continue;
+                if (track.codecId != "A_AAC" || track.encodedOrTransformed ||
+                    track.channels != static_cast<Count>(codec->ch_layout.nb_channels) ||
+                    track.samplingFrequency != codec->sample_rate ||
+                    track.codecPrivate.size() != static_cast<std::size_t>(codec->extradata_size) ||
+                    !std::equal(track.codecPrivate.begin(), track.codecPrivate.end(), codec->extradata) ||
+                    selectedNumber) return false;
+                selectedNumber = track.trackNumber;
+            }
+            if (parsedAudio != audioCount || !selectedNumber) return false;
+        }
+        at = item.end;
+    }
+    if (!cluster.id) return false;
+    auto container = cluster;
+    for (Count at = container.start; at < physical;) {
+        Element item{};
+        if (!header(at, container.end, item)) return false;
+        if (item.end <= physical) {
+            at = item.end;
+            continue;
+        }
+        if (container.id == ID_CLUSTER && item.id == ID_BLOCK_GROUP) {
+            container = item;
+            at = item.start;
+            continue;
+        }
+        if ((container.id == ID_CLUSTER && item.id != ID_SIMPLE_BLOCK) ||
+            (container.id == ID_BLOCK_GROUP && item.id != ID_BLOCK)) return false;
+        std::uint8_t raw[8];
+        const auto found = static_cast<std::size_t>((std::min)(Count{sizeof(raw)}, physical-item.start));
+        if (!read(item.start, raw, found)) return false;
+        const auto number = readMemoryVint(raw, found, 0, false);
+        return number.valid && !number.unknown && number.value == selectedNumber;
+    }
+    return false;
+}
+
 SequentialScanState scanMatroskaSelectedAacImpl(
     const std::filesystem::path& path,
     const SequentialSelectedStream& selected,
