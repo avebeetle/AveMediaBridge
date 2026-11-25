@@ -233,6 +233,28 @@ class PacketHeaders {
 };
 } // namespace
 
+extern "C" AMBM_API int __cdecl AveMediaBridge_CafAlacLoadingExtentScanEligibleV1(
+    void *pinned, AMBM_Cancel cancel, void *context) {
+    if (!pinned || pinned == INVALID_HANDLE_VALUE)
+        return -2;
+    try {
+        LARGE_INTEGER length{};
+        if (GetFileType(pinned) != FILE_TYPE_DISK || !GetFileSizeEx(pinned, &length) || length.QuadPart < 0)
+            return -2;
+        Hash hash(cancel, context);
+        checkCancel(hash);
+        PinnedReader io(pinned);
+        readPacketPlan(io, length.QuadPart, hash);
+        return 1;
+    } catch (const Unsupported &) {
+        return 0;
+    } catch (const Canceled &) {
+        return -1;
+    } catch (...) {
+        return -2;
+    }
+}
+
 // A completed hash with unqualified late packet evidence returns 2. This
 // preserves the ordinary presentation estimate without reading the source twice.
 extern "C" AMBM_API int __cdecl AveMediaBridge_InspectCafAlacSourceV1(

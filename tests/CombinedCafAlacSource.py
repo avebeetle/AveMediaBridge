@@ -50,6 +50,9 @@ def main(dll_path, ffmpeg_dir, ffmpeg):
     inspect.argtypes = [ct.c_wchar_p, ct.c_void_p, cancel_type, ct.c_void_p, ct.POINTER(u8),
                         ct.POINTER(u64), ct.POINTER(u64), ct.POINTER(i32), ct.POINTER(i32), ct.POINTER(i32)]
     inspect.restype = ct.c_int
+    eligible = dll.AveMediaBridge_CafAlacLoadingExtentScanEligibleV1
+    eligible.argtypes = [ct.c_void_p, cancel_type, ct.c_void_p]
+    eligible.restype = ct.c_int
     create = ct.WinDLL("kernel32", use_last_error=True).CreateFileW
     create.argtypes = [ct.c_wchar_p, ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_uint32,
                        ct.c_uint32, ct.c_void_p]
@@ -70,6 +73,10 @@ def main(dll_path, ffmpeg_dir, ffmpeg):
         values = [typ(sentinel) for typ in (u64, u64, i32, i32, i32)]
         with os.fdopen(msvcrt.open_osfhandle(pin, os.O_RDONLY | os.O_BINARY), "rb", buffering=0) as source:
             source.seek(6)
+            header_status = eligible(pin, cancel_type(cancel), None)
+            assert header_status == (1 if status in (1, 2) else status), (path, header_status)
+            assert source.tell() == 6
+            polls = 0
             actual = inspect(str(path.with_name("display name only.caf")), pin, cancel_type(cancel), None,
                              digest, *(ct.byref(value) for value in values))
             assert source.tell() == 6

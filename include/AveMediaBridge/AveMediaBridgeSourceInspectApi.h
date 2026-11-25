@@ -37,6 +37,12 @@ AMBM_API int __cdecl AveMediaBridge_InspectCafAlacSourceV1(
     uint8_t* sha256_32, uint64_t* bytes, uint64_t* frames,
     int32_t* stream_index, int32_t* sample_rate, int32_t* channels);
 
+/* Reads only CAF metadata on the borrowed pinned handle. Returns 1 when the
+   existing CAF inspector would begin its sequential pass, 0 if its initial
+   evidence is inconclusive, -1 on cancellation and -2 on I/O or argument errors. */
+AMBM_API int __cdecl AveMediaBridge_CafAlacLoadingExtentScanEligibleV1(
+    void* pinned_file, AMBM_Cancel cancel, void* context);
+
 /* Same borrowed handle, output and cancellation contract as the CAF inspector.
    Counts complete CRC-verified AC-3 frames in supported DVD program-stream packs. */
 AMBM_API int __cdecl AveMediaBridge_InspectVobAc3SourceV1(
