@@ -18,6 +18,7 @@
 #include "../Probe/AdtsAacSequentialPresentation.hpp"
 #include "../Probe/Ac3Eac3SequentialPresentation.hpp"
 #include "../Probe/FrameCountPolicy.hpp"
+#include "../Probe/FlvMp3Packets.hpp"
 #include "../Probe/MediaProbeService.hpp"
 #include "../Probe/Mp4Mp3SampleEditTablePresentation.hpp"
 #include "../Probe/Mp4AudioSampleTable.hpp"
@@ -77,6 +78,7 @@ struct StreamingImportResult {
     AveMediaBridge::SelectedAudioStreamInfo selectedAudio;
     AveMediaBridge::DecodeReport decode;
     bool decoderSkippedFrame = false;
+    bool truncatedFlvMp3 = false;
     AveMediaBridge::AudioStats stats;
     int sampleRate = 0;
     int channels = 0;
@@ -1760,6 +1762,9 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             return result.pcmEdit.ranges.empty() ? av_read_frame(formatContext, packet)
                                                  : editReader.read(formatContext->pb, packet);
         };
+        const bool flvMp3 = Probe::isFlvMp3(formatContext, audioStream);
+        Probe::FlvMp3Packets flvPackets;
+        constexpr auto damagedFlvMp3 = "Incomplete or damaged Layer III frame in the selected FLV audio track.";
         while ((ret = readPacket()) >= 0) {
             checkInput();
             if (!pollImportCancel(callbacks, result)) {
@@ -1769,8 +1774,24 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             }
 
             ++result.decode.packetsRead;
+            if (flvMp3) {
+                flvPackets.observePosition(*packet);
+                if (flvPackets.invalid()) {
+                    result.error = damagedFlvMp3;
+                    return result;
+                }
+            }
             if (packet->stream_index == audioStreamIndex) {
                 ++result.decode.audioPackets;
+                if (flvMp3 && !flvPackets.acceptFrame(*packet,
+                        Probe::parseMpegFrameHeader(packet->data, (std::max)(packet->size, 0)))) {
+                    if (flvPackets.invalid()) {
+                        result.error = damagedFlvMp3;
+                        return result;
+                    }
+                    av_packet_unref(packet);
+                    continue;
+                }
                 if (dvdAc3 && !Decode::completeDvdAc3Packet(packet)) {
                     result.error = "Incomplete or damaged AC-3 frame in the selected DVD audio track.";
                     return result;
@@ -1803,6 +1824,14 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             return result;
         }
 
+        if (flvMp3) {
+            const auto end = flvPackets.finish(formatContext, audioStream);
+            if (end == Probe::FlvMp3End::Invalid) {
+                result.error = damagedFlvMp3;
+                return result;
+            }
+            result.truncatedFlvMp3 = end == Probe::FlvMp3End::Truncated;
+        }
         if (dvdAc3 && Decode::selectedDvdPesTruncated(formatContext->pb, audioStream->id)) {
             result.error = "The file ends inside the selected DVD audio packet.";
             return result;
@@ -2128,6 +2157,7 @@ bool writeStreamingAudioInfoJson(
     json << "  \"sampleRate\": " << result.sampleRate << ",\n";
     json << "  \"channels\": " << result.channels << ",\n";
     json << "  \"frames\": " << result.framesWritten << ",\n";
+    if (result.truncatedFlvMp3) json << "  \"incompleteAudioReason\": \"truncated_flv_mp3_frame\",\n";
     json << "  \"sampleFormat\": \"float32\",\n";
     json << "  \"sampleLayout\": \"interleaved\",\n";
     json << "  \"dataFile\": \"original_f32.bin\"\n";
@@ -2154,6 +2184,7 @@ bool writeStreamingMetadataJson(
     json << std::fixed << std::setprecision(9);
     json << "{\n";
     json << "  \"apiVersion\": 1,\n";
+    if (result.truncatedFlvMp3) json << "  \"incompleteAudioReason\": \"truncated_flv_mp3_frame\",\n";
     json << "  \"sourcePath\": " << jsonString(sourcePathUtf8) << ",\n";
     json << "  \"hasAudio\": " << (streamingHasAudio(result) ? "true" : "false") << ",\n";
     json << "  \"formatName\": " << jsonString(result.source.formatName) << ",\n";

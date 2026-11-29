@@ -1194,14 +1194,14 @@ void applyFastFrameCountPolicies(
             packetScanRequired,
             gaplessScanRequired);
     bool exactPacketPresentationApplied = false;
-    if (evaluateExactPacketPresentation) {
+    if (evaluateExactPacketPresentation && !packetScan.damagedFlvMp3) {
         exactPacketPresentationApplied = applyExactPacketPresentationBudget(
             policyState,
             AudioPresentationEvidenceScan{packetScan, gaplessScan},
             exactFramesFromSampleDomainStreamDuration(audioStream),
             standaloneMp3Fallback);
     }
-    if (!exactPacketPresentationApplied) {
+    if (!exactPacketPresentationApplied && !packetScan.damagedFlvMp3) {
         if (legacyGaplessScanRequired) {
             if (codecpar->codec_id == AV_CODEC_ID_MP3) {
                 applyGaplessSkipSampleCorrection(policyState, gaplessScan);

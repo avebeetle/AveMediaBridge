@@ -263,6 +263,7 @@ void applyWmav2PacketCountMinusDelayPolicy(FrameCountPolicyState& state, const P
 void applyPacketFrameCountPolicy(FrameCountPolicyState& state, const PacketFrameCountScan& scan) {
     state.packetPtsSpanFrames = scan.packetPtsSpanFrames;
     state.packetDurationSumFrames = scan.packetDurationSumFrames;
+    if (scan.damagedFlvMp3) return;
     if (!scan.warning.empty()) {
         state.warnings.push_back(scan.warning);
     }

@@ -1,5 +1,5 @@
 #include "PacketScan.hpp"
-#include "MpegLayer3FrameHeader.hpp"
+#include "FlvMp3Packets.hpp"
 
 #include "../Core/MediaBridgeError.hpp"
 #include "../Ffmpeg/FfmpegDeleters.hpp"
@@ -12,7 +12,6 @@
 #include <limits>
 #include <optional>
 #include <utility>
-#include <string_view>
 
 namespace AveMediaBridge::Probe {
 namespace {
@@ -248,8 +247,10 @@ AudioPresentationEvidenceScan scanAudioPresentationEvidenceImpl(
         return result;
     }
 
-    bool verifyFlvMp3 = packetTiming && gapless && scanContext->iformat && scanContext->iformat->name &&
-        std::string_view(scanContext->iformat->name) == "flv" && codecpar->codec_id == AV_CODEC_ID_MP3 &&
+    auto* audio = scanContext->streams[audioStreamIndex];
+    const bool flvMp3 = packetTiming && isFlvMp3(scanContext, audio);
+    FlvMp3Packets flvPackets;
+    bool verifyFlvMp3 = flvMp3 && gapless &&
         codecpar->initial_padding == 0 && codecpar->trailing_padding == 0;
     std::int64_t flvFrames = 0;
     // Packet timing and gapless metadata remain independent evidence
@@ -263,9 +264,10 @@ AudioPresentationEvidenceScan scanAudioPresentationEvidenceImpl(
                 "stable packet scan callback failed: " + ffErrorString(failure));
         }
         const bool selectedAudio = packet->stream_index == audioStreamIndex;
-        if (verifyFlvMp3 && selectedAudio) {
+        if (flvMp3) flvPackets.observePosition(*packet);
+        if (flvMp3 && selectedAudio) {
             const auto header = parseMpegFrameHeader(packet->data, (std::max)(0, packet->size));
-            if (!header.valid || header.frameSizeBytes != static_cast<std::uint64_t>(packet->size) ||
+            if (!flvPackets.acceptFrame(*packet, header) ||
                 header.sampleRate != sampleRate || header.channels != codecpar->ch_layout.nb_channels ||
                 (packet->flags & (AV_PKT_FLAG_CORRUPT | AV_PKT_FLAG_DISCARD)) ||
                 av_packet_get_side_data(packet.get(), AV_PKT_DATA_SKIP_SAMPLES, nullptr) ||
@@ -322,7 +324,9 @@ AudioPresentationEvidenceScan scanAudioPresentationEvidenceImpl(
             readError.empty() ? std::string{} : "packet frame-count scan read failed: " + readError);
         result.packetTiming.reachedEof = readError.empty();
         result.packetTiming.readError = !readError.empty();
-        if (verifyFlvMp3 && readError.empty() && !(scanContext->pb && scanContext->pb->error < 0))
+        result.packetTiming.damagedFlvMp3 = flvMp3 && (!readError.empty() ||
+            flvPackets.finish(scanContext, audio) != FlvMp3End::Complete);
+        if (verifyFlvMp3 && !result.packetTiming.damagedFlvMp3)
             result.packetTiming.verifiedFlvMp3Frames = flvFrames;
         result.packetTiming.codecFrameCountExact =
             result.packetTiming.reachedEof &&

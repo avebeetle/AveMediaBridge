@@ -176,6 +176,18 @@ MP3 inside MP4/MOV/M4A/3GP/3G2:
 
 MP3 frame size is sample-rate aware. Normal MPEG audio packet counts use 1152 samples per packet, while low-rate MP3 can use 576.
 
+For classic FLV with selected Layer III audio, a clean packet traversal can
+establish the initial presentation length. A damaged traversal leaves this
+length provisional. The streaming importer checks each selected frame before
+decoding it. When the final selected tag physically ends early, it publishes
+only PCM from complete frames, including complete frames within that tag.
+The existing success return covers this usable prefix. Both `audio_info.json`
+and `metadata.json` then include `"incompleteAudioReason": "truncated_flv_mp3_frame"`.
+The `frames` field in `audio_info.json` counts the published samples per channel.
+Earlier damaged frames, contradictory tag lengths, and zero decoded samples
+fail the import. A missing size footer after a complete payload preserves all
+audio and completes normally.
+
 ### ADTS AAC
 
 Raw ADTS AAC duration can be bitrate-estimated and badly wrong. For format `aac` with AAC codec:
