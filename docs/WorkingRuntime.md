@@ -1,5 +1,11 @@
 # Accepted runtime and development checkout
 
+## Selected FLV/MP3 frame recovery, 2026-11-29
+
+The [accepted runtime](../tools/runtime/accepted-runtime-20261129-flv-mp3-prefix.json) uses Bridge `e2520619`. When a file ends inside a selected MP3 frame, the streaming importer keeps all preceding complete frames and records `truncated_flv_mp3_frame` in both session reports. A terminal FLV tag can contain several complete MP3 frames. A partial first frame yields no document. Damage inside the stream or conflicting frame and tag lengths fails the import. The 28 C export names and ordinals match the previous runtime. The four FFmpeg DLLs are byte-identical.
+
+The five original damaged examples recovered 264,960 stereo frames each, matching the complete source prefix byte for byte. Native AveVoice also covered short mono streams, frame-boundary lengths, the 40-minute stereo file and damage on an unselected stream. Both the released DLL and the main-source rebuild passed the available Release tests.
+
 ## Optional loading waveform for fresh media imports, 2026-11-29
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261129-deferred-waveform.json)
