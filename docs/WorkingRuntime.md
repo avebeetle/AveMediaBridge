@@ -1,5 +1,27 @@
 # Accepted runtime and development checkout
 
+## Optional loading waveform for fresh media imports, 2026-11-29
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261129-deferred-waveform.json)
+pins the qualified Bridge built from `48432cf`. The four FFmpeg libraries match the
+[previous DVD AC-3 release](../tools/runtime/accepted-runtime-20261125-vob-ac3-integrity.json).
+A probe flag identifies Matroska AAC tracks that qualify for a separate loading-scale
+scan. A bounded CAF/ALAC query checks the existing packet-table prerequisites through
+the pinned source handle. AveVoice can then start decoding and display the final
+waveform at the actual decoded length. The ordinary audio presentation and completion
+checks still run. On the tested 40-minute CAF/ALAC and VOB/AC-3 files the decoder
+retained its own packet scan.
+
+The Matroska importer also rejects a physical end of file that provably falls inside
+a block of the selected AAC track. A cut after the last complete audio packet can
+still open with the full audio. The runtime retains the previous 27 named C exports
+and adds `AveMediaBridge_CafAlacLoadingExtentScanEligibleV1`.
+
+Qualification included the full PCM and final timeline of the 70,286,336-frame
+stereo MKV, short files with different lengths, and interruption and resumption
+in the Windows application. Release CTest passed 31 tests on the main checkout
+build and also on the pinned runtime. Nine tests require unavailable historical fixtures.
+
 ## Selected DVD AC-3 audio integrity, 2026-11-25
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261125-vob-ac3-integrity.json)
