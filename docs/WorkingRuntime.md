@@ -1,5 +1,21 @@
 # Accepted runtime and development checkout
 
+## Selected AAC recovery in TS, M2TS and MTS, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-ts-aac-recovery.json) pins Bridge `5b6c233d`.
+The streaming importer observes selected AAC transport integrity as it reads. A proven
+incomplete tail or a lost packet starts verified recovery on the same input. The importer
+compares the already submitted prefix and emits each proven complete frame once.
+It reports the reason for partial import. When it cannot establish safe frame boundaries,
+it returns an error. A timestamp jump or the filename suffix alone does not prove audio loss.
+
+The native bench covered 110 scenarios on 76 distinct inputs, including 16 formerly silent
+partial imports. All 107 opened documents matched the reference audio and final length.
+Two damaged sources lacked an identifiable next boundary. One separate intact short
+private-data stream remained unsupported. The main-source build and qualified library
+passed 34 available Release tests each. Nine historical fixtures were unavailable.
+The 28 C export names and ordinals and all four FFmpeg DLLs match the previous release.
+
 ## Selected FLV/MP3 frame recovery, 2026-11-29
 
 The [accepted runtime](../tools/runtime/accepted-runtime-20261129-flv-mp3-prefix.json) uses Bridge `e2520619`. When a file ends inside a selected MP3 frame, the streaming importer keeps all preceding complete frames and records `truncated_flv_mp3_frame` in both session reports. A terminal FLV tag can contain several complete MP3 frames. A partial first frame yields no document. Damage inside the stream or conflicting frame and tag lengths fails the import. The 28 C export names and ordinals match the previous runtime. The four FFmpeg DLLs are byte-identical.
