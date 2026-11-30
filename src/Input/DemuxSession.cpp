@@ -1,6 +1,7 @@
 #include "Input/DemuxSession.hpp"
 
 #include "Input/StableAvioInput.hpp"
+#include "Probe/AviPcmIntegrity.hpp"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -31,7 +32,8 @@ int DemuxSession::open(const MediaInputSource& source, DemuxOpenOptions options,
         const std::string* path = source.legacyPath();
         if (!path || path->empty()) return AVERROR(EINVAL);
         AVFormatContext* raw = nullptr;
-        const int result = avformat_open_input(&raw, path->c_str(), nullptr, nullptr);
+        int result = avformat_open_input(&raw, path->c_str(), nullptr, nullptr);
+        if (result >= 0) result = Probe::recoverTruncatedAviIndex(raw);
         session->pathContext_.reset(raw);
         if (result < 0) return result;
     }

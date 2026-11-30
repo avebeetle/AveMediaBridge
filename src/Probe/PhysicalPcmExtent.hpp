@@ -16,6 +16,7 @@ struct PcmExtent {
     bool preserveWholeFrames = false;
     bool impossibleDeclaration = false;
     bool deferLoadingExtent = false; // The bounded probe did not reach the selected PCM layout.
+    std::uint64_t pcmDataStart = 0; // Read exactly 'frames' from this verified audio payload when nonzero.
     TotalPresentationEvidence evidence(int rate) const noexcept;
 };
 

@@ -369,6 +369,34 @@ input contributes neither a progress estimate nor a disk reservation.
 The published PCM duration uses the final complete frame count. CAF layouts outside the
 validated fixed-packet profile continue through their existing validation.
 
+## G.711 in WAV and AU, and native PCM in AVI
+
+For A-law and µ-law in WAV and AU, a recognized sound-data header establishes
+the byte range for the selected audio. If the payload ends early, import
+decodes every complete frame in the available range. A stereo frame requires
+one byte for each channel. The import result records `pcm_extent_mismatch`
+when a declared payload is short or the last frame lacks a channel. WAV
+padding, trailing metadata and bytes beyond an explicitly sized AU sound
+section contribute no audio. An open-ended payload that ends on a complete
+frame can be imported normally.
+
+Some RF64 writers count the terminal alignment byte in the reported data
+size. When the final chunk extent, the RF64 sample count and the WAVE fact
+field support that layout, the importer excludes the pad. If the byte is
+present it must also be zero. A valid zero-valued G.711 codeword is preserved
+when the recorded sample count includes it.
+
+For uncompressed PCM in AVI, import checks the selected audio chunks during
+demux. A physically truncated audio chunk can end exactly on a frame boundary
+and still prove that audio was lost. Truncation in another track, loss of the
+seek index, or an imprecise duration alone does not establish audio loss.
+When a complete movie section is followed by a physically truncated classic
+`idx1`, a bounded check of its headers can establish that sequential reading
+is safe. In that case the importer uses the same open handle to read the
+movie in file order. This recovers intact audio that the partial index could
+otherwise hide. This recovery is restricted to the recognized classic layout
+with PCM audio and no requirement to use the index.
+
 ## Incomplete Ogg Opus audio
 
 During import the selected Ogg Opus packets supply their page offsets and clock.

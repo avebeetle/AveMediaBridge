@@ -76,6 +76,8 @@ set(AVEMEDIABRIDGE_DLL_SOURCES
     src/Probe/MpegTsPrivateAac.cpp
     src/Probe/RiffPcmExtent.cpp
     src/Probe/PhysicalPcmExtent.cpp
+    src/Probe/G711PcmExtent.cpp
+    src/Probe/AviPcmIntegrity.cpp
     src/Probe/BigEndianPcmExtent.cpp
     src/Probe/WideWavePcmExtent.cpp
     src/Dll/ContainerProbeExports.cpp
@@ -138,6 +140,12 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME AveMediaBridgeTests.physical_pcm_import
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/PhysicalPcmImport.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}")
+    add_test(NAME AveMediaBridgeTests.g711_pcm_import
+        COMMAND "${Python3_EXECUTABLE}" -B "${AVEMEDIABRIDGE_ROOT}/tests/G711PcmImport.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}")
+    add_test(NAME AveMediaBridgeTests.avi_pcm_integrity
+        COMMAND "${Python3_EXECUTABLE}" -B "${AVEMEDIABRIDGE_ROOT}/tests/AviPcmIntegrity.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}")
     add_test(NAME AveMediaBridgeTests.riff_pcm_import
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/RiffPcmImport.py"

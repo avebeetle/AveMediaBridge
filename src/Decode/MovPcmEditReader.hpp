@@ -5,7 +5,7 @@
 
 namespace AveMediaBridge::Decode {
 
-// Read only the proved native PCM edit on the demuxer's already open handle.
+// Read only verified sound ranges on the demuxer's already open handle.
 // The caller retains the same format decoder, output writer and cancel path.
 class MovPcmEditReader {
 public:
@@ -15,7 +15,9 @@ public:
         if (range_ == edit_.ranges.size())
             return AVERROR_EOF;
         const auto& range = edit_.ranges[range_];
-        const auto frames = std::min<std::uint64_t>(range.frames - used_, 16384);
+        // Wide interleaved G.711 may have more channels than the MOV edits.
+        const auto maxFrames = std::clamp(262144U / edit_.bytesPerFrame, 1U, 16384U);
+        const auto frames = std::min<std::uint64_t>(range.frames - used_, maxFrames);
         const auto offset = static_cast<std::int64_t>(range.offset + used_ * edit_.bytesPerFrame);
         if (avio_tell(io) != offset && avio_seek(io, offset, SEEK_SET) != offset)
             return AVERROR(EIO);

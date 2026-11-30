@@ -11,6 +11,7 @@
 #include "../Input/StableInputContract.hpp"
 #include "../Probe/RiffPcmExtent.hpp"
 #include "../Probe/PhysicalPcmExtent.hpp"
+#include "../Probe/AviPcmIntegrity.hpp"
 
 #include "AveMediaBridge/AveMediaBridge.hpp"
 #include "../Diagnostics/FullScaleClipDiagnostics.hpp"
@@ -1677,6 +1678,16 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     if (!result.error.empty()) return result;
     result.preserveWholePcmFrames = physical.preserveWholeFrames;
     if (physical.inconsistent) result.incompleteAudioReason = "pcm_extent_mismatch";
+    if (physical.pcmDataStart) {
+        if (!physical.frames) {
+            result.error = "No complete audio frames remain in the sound data.";
+            return result;
+        }
+        // Use the same pinned input, codec and writer as a normal import. A WAV
+        // or AU demuxer may otherwise read metadata beyond the verified sound.
+        result.pcmEdit.bytesPerFrame = static_cast<unsigned>(codecpar->block_align);
+        result.pcmEdit.ranges.push_back({physical.pcmDataStart, physical.frames});
+    }
     if (physical.frames) {
         const auto bytesPerFrame = codecpar->ch_layout.nb_channels * sizeof(float);
         if (physical.frames > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()) / bytesPerFrame) {
@@ -1838,6 +1849,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                                                  : editReader.read(formatContext->pb, packet);
         };
         Probe::OggOpusPageLoss opusPageLoss(formatContext, audioStream);
+        Probe::AviPcmIntegrity aviPcm(formatContext, audioStream);
         const bool flvMp3 = Probe::isFlvMp3(formatContext, audioStream);
         Probe::FlvMp3Packets flvPackets;
         const bool transportAac = observedTransport && codecpar->codec_id == AV_CODEC_ID_AAC &&
@@ -1874,6 +1886,10 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             }
             if (packet->stream_index == audioStreamIndex) {
                 ++result.decode.audioPackets;
+                if (!aviPcm.preparePacket(*packet)) {
+                    av_packet_unref(packet);
+                    continue;
+                }
                 if (!opusPageLoss.observe(*packet)) {
                     result.error = "Could not verify the selected Ogg Opus audio pages.";
                     return result;
@@ -1941,6 +1957,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             return result;
         }
         if (const auto* reason = opusPageLoss.incompleteReason()) result.incompleteAudioReason = reason;
+        if (aviPcm.incomplete()) result.incompleteAudioReason = "pcm_extent_mismatch";
         if (transportAac) {
             observedTransport->finish();
             transportDamage = observedTransport->reason(audioStream->id);

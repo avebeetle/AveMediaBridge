@@ -2,6 +2,7 @@
 #include "PhysicalPcmExtent.hpp"
 
 #include "AdtsAacSequentialPresentation.hpp"
+#include "AviPcmIntegrity.hpp"
 #include "Ac3Eac3SequentialPresentation.hpp"
 #include "FrameCountPolicy.hpp"
 #include "MatroskaAacSequentialPresentation.hpp"
@@ -1433,6 +1434,7 @@ static FastProbeResult runFastProbeImpl(
         av_dict_set(&options, "analyzeduration", "3000000", 0);
         AVFormatContext* openContext = pathContext.release();
         ret = avformat_open_input(&openContext, path.c_str(), nullptr, &options);
+        if (ret >= 0) ret = recoverTruncatedAviIndex(openContext);
         pathContext.reset(openContext);
         av_dict_free(&options);
     }
