@@ -1885,7 +1885,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             result.error = "Could not verify the final Ogg Opus audio pages.";
             return result;
         }
-        if (opusPageLoss.missingAudio()) result.incompleteAudioReason = "missing_ogg_opus_audio_pages";
+        if (const auto* reason = opusPageLoss.incompleteReason()) result.incompleteAudioReason = reason;
         if (transportAac) {
             observedTransport->finish();
             transportDamage = observedTransport->reason(audioStream->id);

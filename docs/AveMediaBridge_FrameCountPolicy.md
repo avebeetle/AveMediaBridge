@@ -346,15 +346,30 @@ This also handles a gap immediately before the final trimmed page. A backwards
 clock on the same link can mean reordering and invalidates tentative evidence.
 A new link has its own clock.
 
-Proven loss sets `incompleteAudioReason=missing_ogg_opus_audio_pages` in the
-two session metadata files. The decoder supplies all output PCM. The warning
-does not estimate an amount to fill or trim. Near EOF the surviving input can
-be compatible with more than one original trim value. An absent EOS, invalid
-CRC, a sequence number alone, or a gap in another stream cannot establish
-this particular reason. The optional probe document cannot supply the warning.
+When complete Ogg pages with invalid CRCs occupy the entire proven gap, the
+importer checks their Opus packet structure and their stream and sequence
+numbers against both intact endpoints. A damaged stream or sequence number
+can be identified if substituting the expected numbers reproduces the stored
+CRC over the whole page. This diagnostic never sends rejected bytes to the decoder.
+The reported reason is `corrupted_ogg_opus_audio_page`. A proven audio gap
+whose cause remains uncertain, or whose pages are absent, uses
+`missing_ogg_opus_audio_pages`. Both session metadata files carry the reason.
 
-Continuous clocks with matching packet totals require no extra reads. The
-verification is bounded across the import (16 boundaries, 1 MiB of page bytes)
+At the start, a late first packet can trigger a check from the selected OpusHead
+and OpusTags through the first accepted audio page. At the end, physical bytes
+beyond the last accepted packet page can trigger a check to physical EOF. An
+edge needs a consecutively numbered run of complete, CRC-failed audio pages,
+consistent packet durations and granules, and an intact selected anchor. The
+end run must terminate in EOS. A missing EOS, a cropped start, a peer's CRC
+failure, or an isolated clock or sequence discrepancy cannot prove this loss.
+Split packets, interleaved headers, mixed damage or budgets can preclude
+attribution at the edges. The optional probe document cannot supply a warning.
+
+The decoder supplies all output PCM. The warning does not estimate an amount
+to fill or trim. Near EOF more than one original trim may fit the surviving
+input. Ordinary streams with continuous clocks, matching packet totals and
+a complete final page ending at EOF require no additional reads. Verification
+is bounded across the import (16 boundaries, 1 MiB of page bytes)
 and across an individual boundary (256 KiB between selected page offsets,
 at most 16 following pages). Unverified boundaries do not establish this
 specific warning. These are import diagnostics and confer no length authority.

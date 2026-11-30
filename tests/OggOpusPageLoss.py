@@ -35,17 +35,31 @@ def main(bridge, runtime, ffmpeg, io_test=None):
         gap.write_bytes(b''.join(original[:3] + original[4:]))
         moved = root / 'moved.opus'
         moved.write_bytes(b''.join(original[:3] + original[4:6] + original[3:4] + original[6:]))
-        if io_test:
-            subprocess.run([io_test, '--page-loss-io', str(whole), str(gap)], check=True)
         api = ctypes.CDLL(bridge)
         probe = api.AveMediaBridge_ProbeToJson
         decode = api.AveMediaBridge_ImportAudioToSession
         probe.argtypes = decode.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
         reason = 'missing_ogg_opus_audio_pages'
+        crc_reason = 'corrupted_ogg_opus_audio_page'
+        damaged = []
+        for index in (2, 3, len(original) - 2, len(original) - 1):
+            parts = list(original)
+            page = bytearray(parts[index])
+            page[22] ^= 1
+            parts[index] = page
+            path = root / f'crc-{index}.opus'
+            path.write_bytes(b''.join(parts))
+            damaged += [(f'crc-{index}', path, None, crc_reason)]
+        assert len({case for case, *_ in damaged}) == len(damaged)
+        if io_test:
+            subprocess.run([io_test, '--page-loss-io', str(whole), str(gap),
+                            str(damaged[0][1]), str(damaged[-1][1])], check=True)
         for case, source, probe_source, expected in [
                 ('unprobed', gap, None, reason), ('own', gap, gap, reason),
                 ('unrelated', gap, whole, reason), ('foreign', whole, gap, None),
-                ('clean', whole, None, None), ('reordered', moved, None, None)]:
+                ('clean', whole, None, None), ('reordered', moved, None, None),
+                ('foreign-crc', whole, damaged[1][1], None),
+                ('foreign-clean', damaged[1][1], whole, crc_reason)] + damaged:
             session = root / case
             session.mkdir()
             if probe_source:
@@ -53,7 +67,7 @@ def main(bridge, runtime, ffmpeg, io_test=None):
             assert decode(str(source), str(session)) == 0, case
             for filename in ['audio_info.json', 'metadata.json']:
                 metadata = json.loads((session / filename).read_bytes())
-                assert metadata.get('incompleteAudioReason') == expected, (case, filename, expected)
+                assert metadata.get('incompleteAudioReason') == expected, (case, filename, expected, metadata.get('incompleteAudioReason'))
             if source == gap:
                 audio = json.loads((session / 'audio_info.json').read_bytes())
                 assert audio['frames'] == 4 * 48000, (case, audio['frames'])

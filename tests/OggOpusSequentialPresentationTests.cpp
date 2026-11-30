@@ -550,7 +550,7 @@ bool packetObservationIo(const std::filesystem::path& file, std::int64_t saved,
     if (fault == SeekFault::Inspect || fault == SeekFault::Restore) {
         ok &= !readOk;
     } else {
-        ok &= readOk && tracker.missingAudio() == expectedLoss;
+        ok &= readOk && (tracker.incompleteReason() != nullptr) == expectedLoss;
         ok &= avio_tell(io) == saved && io->eof_reached == savedEof && io->error == savedError;
         if (!expectedLoss) ok &= io->bytes_read == originalBytes;
     }
@@ -583,10 +583,13 @@ int runPinnedHandoff(const std::filesystem::path& fixtures) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 4 && std::string_view(argv[1]) == "--page-loss-io") {
+    if (argc == 6 && std::string_view(argv[1]) == "--page-loss-io") {
         const auto clean = std::filesystem::u8path(argv[2]);
         const auto gap = std::filesystem::u8path(argv[3]);
         bool ok = packetObservationIo(clean, 0, false);
+        ok &= packetObservationIo(clean, -1, false);
+        ok &= packetObservationIo(std::filesystem::u8path(argv[4]), -1, true);
+        ok &= packetObservationIo(std::filesystem::u8path(argv[5]), -1, true);
         ok &= packetObservationIo(gap, 0, true);
         ok &= packetObservationIo(gap, 8, true);
         ok &= packetObservationIo(gap, -1, true);

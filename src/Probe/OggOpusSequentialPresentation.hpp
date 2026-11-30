@@ -94,15 +94,21 @@ public:
     OggOpusPageLoss(AVFormatContext* input, const AVStream* stream) noexcept;
     bool observe(const AVPacket& packet);
     bool finish();
-    bool missingAudio() const noexcept { return pastLoss_ || (loss_ && !ambiguous_); }
+    const char* incompleteReason() const noexcept;
 
 private:
-    enum class Boundary { Unknown, SameSerial, NewSerial, AudioGap, IoFailure };
-    Boundary inspectBoundary();
+    enum class Boundary { Unknown, SameSerial, NewSerial, AudioGap, CorruptAudio, IoFailure };
+    enum class Span { Interior, Prefix, Suffix };
+    class PacketPageReader;
+    Boundary inspectBoundary(Span span = Span::Interior);
+    Boundary inspectInterior(PacketPageReader& reader);
+    Boundary inspectEdge(PacketPageReader& reader, Span span, std::int64_t end);
 
     AVIOContext* io_ = nullptr;
     const AVStream* stream_ = nullptr;
     int streamCount_ = 0;
+    int preSkip_ = 0;
+    std::int64_t pagePacketBytes_ = 0;
     std::int64_t previous_ = -1;
     std::int64_t current_ = -1;
     std::int64_t checked_ = -1;
@@ -111,8 +117,8 @@ private:
     std::size_t bytesRemaining_ = 1024 * 1024;
     std::int64_t expectedPts_ = AV_NOPTS_VALUE;
     std::int64_t packetFrames_ = 0;
-    bool pastLoss_ = false;
-    bool loss_ = false;
+    Boundary pastLoss_ = Boundary::Unknown;
+    Boundary loss_ = Boundary::Unknown;
     bool ambiguous_ = false;
 };
 
