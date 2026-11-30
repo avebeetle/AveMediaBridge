@@ -1,4 +1,5 @@
 #include "MediaProbeService.hpp"
+#include "PhysicalPcmExtent.hpp"
 
 #include "AdtsAacSequentialPresentation.hpp"
 #include "Ac3Eac3SequentialPresentation.hpp"
@@ -203,11 +204,18 @@ void fillFastSelectedAudio(
 void estimateFastDurationAndFrames(
     FastProbeResult& result,
     const AVFormatContext* formatContext,
-    const AVStream* audioStream) {
+    const AVStream* audioStream,
+    PcmExtent physical = {}) {
     FastProbeJsonDocument& document = result.document;
     const AVCodecParameters* codecpar = audioStream && audioStream->codecpar ? audioStream->codecpar : nullptr;
     const double streamSeconds = secondsFromStreamDuration(audioStream);
-    result.totalPresentation = makeStreamTotalPresentationEvidence(formatContext, audioStream);
+    result.totalPresentation = physical.frames ? physical.evidence(codecpar->sample_rate)
+        : makeStreamTotalPresentationEvidence(formatContext, audioStream);
+    if (!physical.frames && physical.preserveWholeFrames) {
+        document.pcmLoadingExtentUnproven = true;
+        result.totalPresentation = {};
+        if (physical.impossibleDeclaration) return;
+    }
     const bool sampleExactTotal =
         result.totalPresentation.trust == PresentationTotalTrust::SampleExact;
     const std::int64_t exactPresentationFrames =
@@ -217,7 +225,11 @@ void estimateFastDurationAndFrames(
         ? static_cast<std::int64_t>(result.totalPresentation.frames)
         : 0;
 
-    if (streamSeconds > 0.0) {
+    if (physical.frames) {
+        document.durationSec = static_cast<double>(physical.frames) / codecpar->sample_rate;
+        document.durationEstimationMethod = "from_pcm_data_extent";
+        document.durationKind = "exact";
+    } else if (streamSeconds > 0.0) {
         document.durationSec = streamSeconds;
         document.durationEstimationMethod = "from_stream";
         document.durationKind = exactPresentationFrames > 0 ? "exact" : "estimated";
@@ -1498,7 +1510,10 @@ static FastProbeResult runFastProbeImpl(
         decoder = avcodec_find_decoder(audioStream->codecpar->codec_id);
     }
     fillFastSelectedAudio(result, audioStream, decoder);
-    estimateFastDurationAndFrames(result, context, audioStream);
+    const auto physical = inspectPhysicalPcmExtent(context, audioStream);
+    estimateFastDurationAndFrames(result, context, audioStream, physical);
+    if (physical.frames)
+        result.document.frameCountPolicyReason = "whole PCM frames in the verified audio data block";
     if (privateAac.frames) {
         auto& doc = result.document;
         result.totalPresentation = privateAac;

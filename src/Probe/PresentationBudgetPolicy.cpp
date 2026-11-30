@@ -278,6 +278,10 @@ const char* presentationTotalSourceName(PresentationTotalSource source) noexcept
             return "none";
         case PresentationTotalSource::StreamDurationEstimate:
             return "stream_duration_estimate";
+        case PresentationTotalSource::PhysicalPcmExtent:
+            return "physical_pcm_extent";
+        case PresentationTotalSource::PcmContainerDeclaration:
+            return "pcm_container_declaration";
         case PresentationTotalSource::ExactPcmStreamDuration:
             return "exact_pcm_stream_duration";
         case PresentationTotalSource::OggEosGranule:

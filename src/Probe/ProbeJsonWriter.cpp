@@ -122,6 +122,9 @@ bool writeProbeJson(
     if (document.matroskaAacLoadingExtentScanEligible) {
         json << "  \"matroskaAacLoadingExtentScanEligible\": true,\n";
     }
+    if (document.pcmLoadingExtentUnproven) {
+        json << "  \"pcmLoadingExtentUnproven\": true,\n";
+    }
     json << "  \"bestAudioStreamIndex\": " << document.bestAudioStreamIndex << ",\n";
     json << "  \"selectedAudioStreamIndex\": " << document.selectedAudio.index << ",\n";
     json << "  \"containerFormat\": " << jsonString(document.containerFormat) << ",\n";

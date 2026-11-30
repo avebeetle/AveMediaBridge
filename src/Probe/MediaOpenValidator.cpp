@@ -121,7 +121,8 @@ MediaPresentationMode presentationModeFor(
     const FastProbeJsonDocument& document,
     const TotalPresentationEvidence& evidence) {
     if (evidence.trust == PresentationTotalTrust::SampleExact) {
-        if (evidence.source == PresentationTotalSource::ExactPcmStreamDuration ||
+        if (evidence.source == PresentationTotalSource::PhysicalPcmExtent ||
+            evidence.source == PresentationTotalSource::ExactPcmStreamDuration ||
             evidence.source == PresentationTotalSource::FlacStreamInfoTotalSamples) {
             return MediaPresentationMode::InstantReady;
         }

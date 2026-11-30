@@ -10,6 +10,7 @@
 #include "../Import/MpegTsAacPrefix.hpp"
 #include "../Input/StableInputContract.hpp"
 #include "../Probe/RiffPcmExtent.hpp"
+#include "../Probe/PhysicalPcmExtent.hpp"
 
 #include "AveMediaBridge/AveMediaBridge.hpp"
 #include "../Diagnostics/FullScaleClipDiagnostics.hpp"
@@ -85,6 +86,7 @@ struct StreamingImportResult {
     AveMediaBridge::DecodeReport decode;
     bool decoderSkippedFrame = false;
     const char* incompleteAudioReason = nullptr;
+    bool preserveWholePcmFrames = false;
     AveMediaBridge::AudioStats stats;
     int sampleRate = 0;
     int channels = 0;
@@ -1267,7 +1269,9 @@ int writeConvertedStreamingSamples(
     Decode::DecodedAudioPresentationInput presentationInput;
     presentationInput.frameNbSamples = frame->nb_samples;
     presentationInput.inputSampleRate = swr.sampleRate;
-    if (result.presentationBudgetKnown) {
+    // The physical PCM count is an expectation. These containers have no codec
+    // end trim; keep every complete decoded frame even on a length disagreement.
+    if (result.presentationBudgetKnown && !result.preserveWholePcmFrames) {
         const std::uint64_t remainingFrames = Probe::remainingPresentationInputFrames(
             result.presentationBudgetFrames,
             result.acceptedInputFrames);
@@ -1666,7 +1670,26 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     Vorbis::Plan localPlan;
     const auto& linkPlan = preparedVorbis ? *preparedVorbis : localPlan;
     bool decodeVorbisLinks = false;
-    if (privateAac.frames) {
+    const auto physical = Probe::inspectPhysicalPcmExtent(formatContext, audioStream);
+    result.preserveWholePcmFrames = physical.preserveWholeFrames;
+    if (physical.frames) {
+        const auto bytesPerFrame = codecpar->ch_layout.nb_channels * sizeof(float);
+        if (physical.frames > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()) / bytesPerFrame) {
+            result.error = "PCM output size exceeds the supported range";
+            return result;
+        }
+        result.totalPresentationEvidence = physical.evidence(codecpar->sample_rate);
+        result.diskPreflightEstimateKnown = true;
+        result.preflightEstimatedFrames = static_cast<std::int64_t>(physical.frames);
+        result.preflightEstimatedBytes = static_cast<std::int64_t>(physical.frames * bytesPerFrame);
+        result.preflightEstimateKind = "exact";
+        result.source.durationSeconds = static_cast<double>(physical.frames) / codecpar->sample_rate;
+        result.presentationBudgetKnown = true;
+        result.presentationBudgetFrames = physical.frames;
+        result.presentationBudgetSource = result.totalPresentationEvidence.source;
+        result.presentationBudgetReason = "verified_pcm_data_extent";
+        if (physical.inconsistent) result.incompleteAudioReason = "pcm_extent_mismatch";
+    } else if (privateAac.frames) {
         result.totalPresentationEvidence = privateAac;
         result.diskPreflightEstimateKnown = true;
         result.preflightEstimatedFrames = privateAac.frames;
@@ -1701,7 +1724,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         result.presentationBudgetSource = result.totalPresentationEvidence.source;
         result.presentationBudgetReason = "verified_complete_vorbis_links";
     } else {
-        result.diskPreflightEstimateKnown =
+        result.diskPreflightEstimateKnown = !physical.impossibleDeclaration &&
             estimateDecodedBytesForPreflight(
                 formatContext,
                 audioStream,
@@ -1709,13 +1732,24 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                 result.preflightEstimatedFrames,
                 result.preflightEstimatedBytes,
                 result.preflightEstimateKind);
-        resolveStreamingPresentationBudget(
-            result, source, sessionDir, formatContext, audioStream, expected, [&]() {
-                if (pollImportCancel(callbacks, result)) return false;
-                if (!result.canceled)
-                    throw Input::ReaderInputError(Input::ReaderInputFailure::InputFailed, result.error);
-                return true;
-            });
+        if (physical.preserveWholeFrames) {
+            // The native PCM declaration is a cross-check at EOF. A scan
+            // solely to draw a ruler would read the file twice.
+            if (physical.declaredFrames) {
+                result.presentationBudgetKnown = true;
+                result.presentationBudgetFrames = physical.declaredFrames;
+                result.presentationBudgetSource = Probe::PresentationTotalSource::PcmContainerDeclaration;
+                result.presentationBudgetReason = "native_pcm_declaration_cross_check";
+            }
+        } else {
+            resolveStreamingPresentationBudget(
+                result, source, sessionDir, formatContext, audioStream, expected, [&]() {
+                    if (pollImportCancel(callbacks, result)) return false;
+                    if (!result.canceled)
+                        throw Input::ReaderInputError(Input::ReaderInputFailure::InputFailed, result.error);
+                    return true;
+                });
+        }
     }
     checkInput();
 
@@ -1791,6 +1825,11 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
 
         Decode::MovPcmEditReader editReader(result.pcmEdit, audioStreamIndex);
         auto readPacket = [&]() {
+            // CAF can report EIO for the last 1..stride-1 bytes. After all
+            // structurally proven whole frames have been decoded, only that
+            // known fragment is left. Other read errors still fail normally.
+            if (physical.incompleteFrameEnd && result.physicalInputFrames == physical.frames)
+                return AVERROR_EOF;
             return result.pcmEdit.ranges.empty() ? av_read_frame(formatContext, packet)
                                                  : editReader.read(formatContext->pb, packet);
         };
@@ -1852,6 +1891,18 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                     !transportPrefix.record(packet->data, static_cast<size_t>(packet->size))) {
                     result.error = "Could not verify the compressed AAC prefix.";
                     return result;
+                }
+                if (physical.incompleteFrameEnd && packet->pos >= 0 && packet->size > 0) {
+                    const auto pos = static_cast<std::uint64_t>(packet->pos);
+                    if (pos <= physical.incompleteFrameEnd &&
+                        physical.incompleteFrameEnd - pos == static_cast<std::uint64_t>(packet->size)) {
+                        const int aligned = packet->size - packet->size % codecpar->block_align;
+                        if (aligned == 0) {
+                            av_packet_unref(packet);
+                            continue;
+                        }
+                        av_shrink_packet(packet, aligned);
+                    }
                 }
                 const int decodeRet =
                     sendStreamingPacketAndReceive(
@@ -1974,7 +2025,12 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         result.error = "Vorbis decode did not cover the verified presentation";
         return result;
     }
-    if (result.presentationBudgetKnown &&
+    const bool physicalPcm = result.preserveWholePcmFrames && result.presentationBudgetKnown;
+    if (result.preserveWholePcmFrames && result.sampleRate > 0)
+        result.source.durationSeconds = static_cast<double>(result.framesWritten) / result.sampleRate;
+    if (physicalPcm && nonNegativeToUint64(result.framesWritten) != result.presentationBudgetFrames)
+        result.incompleteAudioReason = "pcm_extent_mismatch";
+    if (result.presentationBudgetKnown && !physicalPcm &&
         (result.acceptedInputFrames > result.presentationBudgetFrames ||
          nonNegativeToUint64(result.framesWritten) > result.presentationBudgetFrames)) {
         result.error = "streaming presentation budget was exceeded";
@@ -1984,7 +2040,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
 
     // A stream duration, including an Ogg end granule with a nonzero origin,
     // may cap the decode without specifying how many PCM frames it must yield.
-    const bool exactShortfall = result.presentationBudgetKnown &&
+    const bool exactShortfall = result.presentationBudgetKnown && !physicalPcm &&
         (result.totalPresentationEvidence.validation == Probe::PresentationTotalValidation::SelfContainedMetadata ||
          result.presentationBudgetSource == Probe::PresentationTotalSource::ExactPacketPresentation) &&
         nonNegativeToUint64(result.framesWritten) < result.presentationBudgetFrames;

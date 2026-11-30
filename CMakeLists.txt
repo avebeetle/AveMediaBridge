@@ -75,6 +75,9 @@ set(AVEMEDIABRIDGE_DLL_SOURCES
     src/Import/MpegTsAacFrames.cpp
     src/Probe/MpegTsPrivateAac.cpp
     src/Probe/RiffPcmExtent.cpp
+    src/Probe/PhysicalPcmExtent.cpp
+    src/Probe/BigEndianPcmExtent.cpp
+    src/Probe/WideWavePcmExtent.cpp
     src/Dll/ContainerProbeExports.cpp
     src/Probe/ContainerDependency.cpp
     src/Probe/MovSingleFilePolicy.cpp
@@ -133,6 +136,9 @@ target_sources(AveMediaBridge PRIVATE
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME AveMediaBridgeTests.physical_pcm_import
+        COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/PhysicalPcmImport.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}")
     add_test(NAME AveMediaBridgeTests.riff_pcm_import
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/RiffPcmImport.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}")

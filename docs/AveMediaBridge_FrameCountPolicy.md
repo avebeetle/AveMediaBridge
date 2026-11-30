@@ -331,9 +331,31 @@ that exactly matches the demuxer's native sample count. An optional fact count
 must agree. It covers mono and stereo unsigned 8-bit, signed 16/24/32-bit and
 IEEE 32/64-bit audio, including matching WAVEFORMATEXTENSIBLE subformats.
 A successful proof supplies the normal presentation budget before decoding.
-Other layouts, including RF64 and trailing chunks, keep the packet cross-check.
+Other ordinary RIFF layouts keep the packet cross-check.
 The decoder still reads the entire audio. This proof concerns audio length;
 AveVoice controls the independent source fingerprint and its publication.
+
+## Native 16-bit PCM in AIFF, RF64, Wave64 and CAF
+
+For mono and stereo streams with a fixed two bytes per channel, the probe and
+the importer can count complete frames in the audio payload on the pinned
+input. They inspect a bounded number of chunk headers, including recognized
+metadata after the audio. Container padding, the AIFF SSND offset and CAF edit
+count bytes are excluded. The resulting `physical_pcm_extent` is suitable for
+the initial ruler. Import decodes the audio once and verifies its final length.
+
+If a recognized layout declares a conflicting frame count or the PCM data
+ends early, import retains complete frames and reports `pcm_extent_mismatch`.
+An incomplete frame contains insufficient bytes for all channels. A source
+with no decodable frames cannot produce a completed document.
+
+Native AIFF, RF64 and Wave64 with an unrecognized layout can still report a
+nominal frame count. The probe sets `pcmLoadingExtentUnproven` so the editor
+can defer the growing waveform. Import compares an explicit container count
+with the completed decode. A declaration too large to fit in the entire
+input contributes neither a progress estimate nor a disk reservation.
+The published PCM duration uses the final complete frame count. CAF layouts outside the
+validated fixed-packet profile continue through their existing validation.
 
 ## Incomplete Ogg Opus audio
 

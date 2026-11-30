@@ -22,6 +22,7 @@ struct FastProbeJsonDocument {
     bool hasAudio = false;
     bool hasVideoTrack = false;
     bool matroskaAacLoadingExtentScanEligible = false;
+    bool pcmLoadingExtentUnproven = false;
     int bestAudioStreamIndex = -1;
     SelectedAudioStreamInfo selectedAudio;
     std::string channelLayout;
