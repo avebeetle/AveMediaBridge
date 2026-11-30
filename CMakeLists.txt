@@ -73,6 +73,7 @@ target_link_libraries(AveMediaBridgeCore
 
 set(AVEMEDIABRIDGE_DLL_SOURCES
     src/Import/MpegTsAacFrames.cpp
+    src/Probe/MpegTsPrivateAac.cpp
     src/Probe/RiffPcmExtent.cpp
     src/Dll/ContainerProbeExports.cpp
     src/Probe/ContainerDependency.cpp
@@ -178,6 +179,9 @@ if(Python3_Interpreter_FOUND AND AVEMEDIABRIDGE_TEST_FFMPEG_CLI)
         COMMAND "${Python3_EXECUTABLE}" -B "${AVEMEDIABRIDGE_ROOT}/tests/OggOpusPageLoss.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}"
             "$<TARGET_FILE:AveMediaBridgeOggOpusSequentialPresentationTests>")
+    add_test(NAME AveMediaBridgeTests.mpegts_private_aac
+        COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/MpegTsPrivateAac.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")
     add_test(NAME AveMediaBridgeTests.mpegts_aac_recovery
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/MpegTsAacRecovery.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")

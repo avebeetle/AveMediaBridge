@@ -35,7 +35,8 @@ enum class PresentationTotalSource {
     FlvMp3PacketPresentation,
     Mp4AacSampleEditTablePresentation,
     Mp4AlacSampleTablePresentation,
-    MovPcmSampleTablePresentation
+    MovPcmSampleTablePresentation,
+    MpegTsPrivateAac
 };
 
 enum class PresentationSampleDomain {
