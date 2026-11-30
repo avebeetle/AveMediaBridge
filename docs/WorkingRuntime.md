@@ -1,5 +1,23 @@
 # Accepted runtime and development checkout
 
+## Rejected Ogg Opus audio pages, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-ogg-opus-crc.json)
+pins Bridge source `cf93e0dd`. A confirmed checksum failure on a selected audio
+page sets the partial-import reason `corrupted_ogg_opus_audio_page`. When the
+selected audio gap is proven and its cause is ambiguous, the importer uses the
+existing missing-audio reason. The decoder supplies all surviving PCM. See the
+[identification criteria and limits](AveMediaBridge_FrameCountPolicy.md#incomplete-ogg-opus-audio).
+
+Qualification compared 33 inputs with and without a probe against a standalone
+decoder. It covered first and final audio pages, payload and checksum errors,
+two consecutive damaged pages, multi-stream and chained recordings, ambiguous
+stream IDs, reordered pages and valid duplicates. On a 40-minute healthy Opus
+file, the packet observer read zero additional bytes. The release test suite
+passed 37 cases and skipped nine requiring external historical fixtures. Three
+targeted tests also passed. All 28 ABI exports and ordinals and the four FFmpeg
+libraries match the [preceding release](../tools/runtime/accepted-runtime-20261130-short-aac-ogg-opus.json).
+
 ## Short HDMV AAC and Ogg Opus, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-short-aac-ogg-opus.json)
