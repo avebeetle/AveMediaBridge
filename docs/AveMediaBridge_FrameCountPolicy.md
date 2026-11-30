@@ -202,6 +202,13 @@ AAC packet frame-size fallback uses 1024 samples because that is the codec frame
 
 ### Opus
 
+For an eligible local Ogg/Opus source, the probe can establish the exact
+presentation by checking the selected logical stream and its pages. Import can
+reuse that evidence after confirming the file and stream identities. A Windows
+volume-GUID name obtained from the pinned file is eligible under the same drive
+type rules as a drive-letter name. Remote files, incompatible layouts and
+stale evidence retain their existing fallback.
+
 For Opus in Ogg/OGA/WebM/Matroska/MKA/WEBA:
 
 - use gapless skip/discard or packet-timeline evidence that matches final decoded frames;

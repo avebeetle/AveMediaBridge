@@ -470,8 +470,10 @@ bool isSupportedLocalRegularFile(
     if (error || !std::filesystem::is_regular_file(absolute, error) || error) {
         return false;
     }
-    const std::filesystem::path root = absolute.root_path();
-    if (root.empty()) {
+    // A volume-GUID path's filesystem root can be just the Win32 namespace prefix.
+    // Ask Windows for the mount root of the complete file name.
+    std::wstring root((std::max)(absolute.native().size() + 2, std::size_t{MAX_PATH + 1}), L'\0');
+    if (!GetVolumePathNameW(absolute.c_str(), root.data(), static_cast<DWORD>(root.size()))) {
         return false;
     }
     switch (GetDriveTypeW(root.c_str())) {

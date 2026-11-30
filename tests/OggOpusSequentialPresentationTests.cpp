@@ -1,6 +1,10 @@
 #include "AveMediaBridge/AveMediaBridgeApi.hpp"
 #include "Probe/OggOpusSequentialPresentation.hpp"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -12,6 +16,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -494,9 +499,30 @@ bool runProbeAndHandoffIntegration(
     return ok;
 }
 
+int runPinnedHandoff(const std::filesystem::path& fixtures) {
+    const auto input = fixtures / L"gen_medium_2500ms.opus";
+    if (!std::filesystem::is_regular_file(input)) {
+        std::cout << "Ogg Opus test fixture unavailable\n";
+        return 77;
+    }
+    const HANDLE pinned = CreateFileW(input.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!expect(pinned != INVALID_HANDLE_VALUE, "pin_test_file")) return 1;
+    std::vector<wchar_t> path(32768);
+    const DWORD length = GetFinalPathNameByHandleW(pinned, path.data(),
+        static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_GUID);
+    const bool passed = expect(length && length < path.size(), "read_volume_guid_path") &&
+        runProbeAndHandoffIntegration(std::filesystem::path(path.data()), 120000);
+    CloseHandle(pinned);
+    return passed ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--pinned-handoff") {
+        return runPinnedHandoff(std::filesystem::u8path(argv[2]));
+    }
     if (argc != 4) {
         std::cout << "AVEMEDIABRIDGE_OGG_OPUS_SEQUENTIAL_PRESENTATION_SKIPPED: "
                      "fixture root, frozen root, and Golden 07 are required\n";

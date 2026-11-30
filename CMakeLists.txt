@@ -651,6 +651,13 @@ set_tests_properties(
     AveMediaBridgeTests.ogg_opus_sequential_presentation
     PROPERTIES SKIP_RETURN_CODE 77)
 
+add_test(
+    NAME AveMediaBridgeTests.ogg_opus_pinned_handoff
+    COMMAND AveMediaBridgeOggOpusSequentialPresentationTests --pinned-handoff
+        "${AVEMEDIABRIDGE_OGG_OPUS_SEQUENTIAL_FIXTURE_ROOT}"
+)
+set_tests_properties(AveMediaBridgeTests.ogg_opus_pinned_handoff PROPERTIES SKIP_RETURN_CODE 77)
+
 set(AVEMEDIABRIDGE_MATROSKA_AAC_RESEARCH_FIXTURE_ROOT
     "${AVEMEDIABRIDGE_ROOT}/../ffmpeglab/research/matroska_aac_exact_authority/fixtures"
     CACHE PATH
