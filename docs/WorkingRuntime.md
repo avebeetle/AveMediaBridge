@@ -1,5 +1,24 @@
 # Accepted runtime and development checkout
 
+## Native 16-bit AIFF-C and AIFF block padding, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-aifc-pcm.json)
+pins Bridge source `d31757d3`. AIFF-C with mono or stereo 16-bit PCM tagged
+`NONE` or `sowt` retains complete frames when the verified sound block
+disagrees with the header. The editor reports a partial import and preserves
+that warning in the saved project's audio information. For block-aligned
+AIFF and AIFF-C, the declared audio end excludes any trailing padding.
+[Frame count and fallback policy](AveMediaBridge_FrameCountPolicy.md#native-16-bit-pcm-in-aiff-rf64-wave64-and-caf)
+
+Qualification covered 424 imports, both byte orders, interrupted imports
+and 15 GUI Save As/Open round trips. On 897 short fixtures from 69 profiles,
+the import results and decoded PCM matched the preceding production build.
+In the final cold-HDD pair for a 40-minute AIFF-C recording,
+the first waveform appeared at 0.41 s with this runtime and 10.13 s with
+the preceding runtime. Both reached Ready in about 14 seconds. The four
+FFmpeg DLLs and the 28 public C export names and ordinals match the
+[previous snapshot](../tools/runtime/accepted-runtime-20261130-native-pcm-extent.json).
+
 ## Native PCM extent in AIFF, RF64, Wave64 and CAF, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-native-pcm-extent.json) pins

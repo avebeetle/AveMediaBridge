@@ -20,6 +20,7 @@ tools/runtime/accepted-runtime-20261130-ts-aac-recovery.json text eol=lf
 tools/runtime/accepted-runtime-20261130-short-aac-ogg-opus.json text eol=lf
 tools/runtime/accepted-runtime-20261130-ogg-opus-crc.json text eol=lf
 tools/runtime/accepted-runtime-20261130-native-pcm-extent.json text eol=lf
+tools/runtime/accepted-runtime-20261130-aifc-pcm.json text eol=lf
 
 *.bat text eol=crlf
 
