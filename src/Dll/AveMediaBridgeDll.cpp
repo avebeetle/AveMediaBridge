@@ -3,6 +3,10 @@
 #include "AveMediaBridge/AveMediaBridgeMediaFactsApi.h"
 #include "ReaderImportHandle.hpp"
 #include "../Input/DemuxSession.hpp"
+#include "../Input/ObservedTransportInput.hpp"
+#include "../Probe/MpegTsAacPartialShape.hpp"
+#include "../Import/MpegTsAacFrames.h"
+#include "../Import/MpegTsAacPrefix.hpp"
 #include "../Input/StableInputContract.hpp"
 #include "../Probe/RiffPcmExtent.hpp"
 
@@ -56,6 +60,7 @@ namespace Ffmpeg = AveMediaBridge::Ffmpeg;
 namespace Probe = AveMediaBridge::Probe;
 namespace Vorbis = AveMediaBridge::Vorbis;
 namespace Input = AveMediaBridge::Input;
+namespace Import = AveMediaBridge::Import;
 using AveMediaBridge::ffErrorString;
 using AveMediaBridge::Utils::jsonString;
 
@@ -78,7 +83,7 @@ struct StreamingImportResult {
     AveMediaBridge::SelectedAudioStreamInfo selectedAudio;
     AveMediaBridge::DecodeReport decode;
     bool decoderSkippedFrame = false;
-    bool truncatedFlvMp3 = false;
+    const char* incompleteAudioReason = nullptr;
     AveMediaBridge::AudioStats stats;
     int sampleRate = 0;
     int channels = 0;
@@ -1555,6 +1560,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
 
     AVFormatContext* formatContext = nullptr;
     std::unique_ptr<Input::DemuxSession> demux;
+    std::unique_ptr<Input::ObservedTransportInput> observedTransport;
     AVCodecContext* decoderContext = nullptr;
     AVPacket* packet = nullptr;
     AVFrame* frame = nullptr;
@@ -1582,6 +1588,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         if (decoderContext) {
             Ffmpeg::freeCodecContext(decoderContext);
         }
+        observedTransport.reset();
         demux.reset();
         formatContext = nullptr;
     };
@@ -1612,6 +1619,10 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     }
 
     formatContext = demux->get();
+    if (Input::ObservedTransportInput::attach(formatContext, observedTransport) < 0) {
+        result.error = "Could not allocate the MPEG-TS input buffer.";
+        return result;
+    }
     ret = avformat_find_stream_info(formatContext, nullptr);
     checkInput();
     if (ret < 0) {
@@ -1621,10 +1632,13 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     }
 
     fillStreamingSourceInfo(result, formatContext, path);
-    fillStreamingProbeDetails(result, formatContext);
 
-    const Ffmpeg::AudioStreamSelection selection =
-        Ffmpeg::selectBestAudioStreamStrict(formatContext);
+    auto selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
+    if (selection.streamIndex < 0 && observedTransport &&
+        Probe::recoverTinyTransportAacShape(formatContext)) {
+        selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
+    }
+    fillStreamingProbeDetails(result, formatContext);
     if (selection.streamIndex < 0) {
         result.error = "no audio stream found: " + ffErrorString(selection.bestStreamResult);
         cleanup();
@@ -1637,6 +1651,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     const AVCodec* decoder = selection.decoder;
     AVStream* audioStream = formatContext->streams[audioStreamIndex];
     AVCodecParameters* codecpar = audioStream->codecpar;
+    if (observedTransport && codecpar->codec_id != AV_CODEC_ID_AAC) observedTransport->disable();
     const bool dvdAc3 = Decode::dvdAc3Track(formatContext, audioStream);
     if (!decoder) {
         decoder = avcodec_find_decoder(codecpar->codec_id);
@@ -1764,6 +1779,14 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         };
         const bool flvMp3 = Probe::isFlvMp3(formatContext, audioStream);
         Probe::FlvMp3Packets flvPackets;
+        const bool transportAac = observedTransport && codecpar->codec_id == AV_CODEC_ID_AAC &&
+            audioStream->id >= 0 && audioStream->id < 8192;
+        Import::MpegTsAacPrefix transportPrefix;
+        if (transportAac && !transportPrefix.start()) {
+            result.error = "Could not allocate the AAC prefix check.";
+            return result;
+        }
+        const char* transportDamage = nullptr;
         constexpr auto damagedFlvMp3 = "Incomplete or damaged Layer III frame in the selected FLV audio track.";
         while ((ret = readPacket()) >= 0) {
             checkInput();
@@ -1773,6 +1796,13 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                 return result;
             }
 
+            if (transportAac) {
+                transportDamage = observedTransport->reason(audioStream->id);
+                if (transportDamage) {
+                    av_packet_unref(packet);
+                    break;
+                }
+            }
             ++result.decode.packetsRead;
             if (flvMp3) {
                 flvPackets.observePosition(*packet);
@@ -1794,6 +1824,11 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                 }
                 if (dvdAc3 && !Decode::completeDvdAc3Packet(packet)) {
                     result.error = "Incomplete or damaged AC-3 frame in the selected DVD audio track.";
+                    return result;
+                }
+                if (transportAac && packet->size > 0 &&
+                    !transportPrefix.record(packet->data, static_cast<size_t>(packet->size))) {
+                    result.error = "Could not verify the compressed AAC prefix.";
                     return result;
                 }
                 const int decodeRet =
@@ -1818,19 +1853,61 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         }
 
         checkInput();
-        if (ret != AVERROR_EOF) {
+        if (!transportDamage && ret != AVERROR_EOF) {
             result.error = "Reading the media packet failed: " + ffErrorString(ret);
             cleanup();
             return result;
         }
 
+        if (transportAac) {
+            observedTransport->finish();
+            transportDamage = observedTransport->reason(audioStream->id);
+        }
+        if (transportDamage) {
+            // Continue the same decoder only after the physical recovery stream
+            // has matched all units already accepted by the ordinary demuxer.
+            if (!transportPrefix.beginReplay()) {
+                result.error = "Could not finalize the compressed AAC prefix check.";
+                return result;
+            }
+            bool prefixMatched = true;
+            auto recoverFrame = [&](const uint8_t* bytes, size_t count) {
+                if (transportPrefix.hasPrefix()) {
+                    prefixMatched = transportPrefix.match(bytes, count);
+                    if (!prefixMatched) result.error = "Recovered AAC prefix differs from the decoded audio.";
+                    return prefixMatched;
+                }
+                if (count > 8191 || count < 7 || av_new_packet(packet, static_cast<int>(count)) < 0) {
+                    result.error = "Could not allocate a complete AAC packet.";
+                    return false;
+                }
+                std::memcpy(packet->data, bytes, count);
+                packet->stream_index = audioStreamIndex;
+                ++result.decode.audioPackets;
+                ++result.decode.packetsRead;
+                const auto status = sendStreamingPacketAndReceive(decoderContext, packet, frame, swr,
+                    output, stats, result, callbacks, &fullScaleDiagnostic);
+                av_packet_unref(packet);
+                return status >= 0 && !result.decode.invalidPacketsSkipped && !result.decoderSkippedFrame;
+            };
+            auto isCanceled = [&]() { return !pollImportCancel(callbacks, result); };
+            const auto status = Import::recoverMpegTsAacFrames(observedTransport->original(),
+                audioStream->id, recoverFrame, isCanceled);
+            if (status != Import::TsAacRecovery::Partial || !prefixMatched || transportPrefix.hasPrefix()) {
+                if (result.error.empty() && !result.canceled)
+                    result.error = "Could not establish complete AAC frames on the damaged MPEG-TS audio track.";
+                return result;
+            }
+            result.incompleteAudioReason = transportDamage;
+        }
         if (flvMp3) {
             const auto end = flvPackets.finish(formatContext, audioStream);
             if (end == Probe::FlvMp3End::Invalid) {
                 result.error = damagedFlvMp3;
                 return result;
             }
-            result.truncatedFlvMp3 = end == Probe::FlvMp3End::Truncated;
+            if (end == Probe::FlvMp3End::Truncated)
+                result.incompleteAudioReason = "truncated_flv_mp3_frame";
         }
         if (dvdAc3 && Decode::selectedDvdPesTruncated(formatContext->pb, audioStream->id)) {
             result.error = "The file ends inside the selected DVD audio packet.";
@@ -2157,7 +2234,7 @@ bool writeStreamingAudioInfoJson(
     json << "  \"sampleRate\": " << result.sampleRate << ",\n";
     json << "  \"channels\": " << result.channels << ",\n";
     json << "  \"frames\": " << result.framesWritten << ",\n";
-    if (result.truncatedFlvMp3) json << "  \"incompleteAudioReason\": \"truncated_flv_mp3_frame\",\n";
+    if (result.incompleteAudioReason) json << "  \"incompleteAudioReason\": " << jsonString(result.incompleteAudioReason) << ",\n";
     json << "  \"sampleFormat\": \"float32\",\n";
     json << "  \"sampleLayout\": \"interleaved\",\n";
     json << "  \"dataFile\": \"original_f32.bin\"\n";
@@ -2184,7 +2261,7 @@ bool writeStreamingMetadataJson(
     json << std::fixed << std::setprecision(9);
     json << "{\n";
     json << "  \"apiVersion\": 1,\n";
-    if (result.truncatedFlvMp3) json << "  \"incompleteAudioReason\": \"truncated_flv_mp3_frame\",\n";
+    if (result.incompleteAudioReason) json << "  \"incompleteAudioReason\": " << jsonString(result.incompleteAudioReason) << ",\n";
     json << "  \"sourcePath\": " << jsonString(sourcePathUtf8) << ",\n";
     json << "  \"hasAudio\": " << (streamingHasAudio(result) ? "true" : "false") << ",\n";
     json << "  \"formatName\": " << jsonString(result.source.formatName) << ",\n";

@@ -72,6 +72,7 @@ target_link_libraries(AveMediaBridgeCore
 )
 
 set(AVEMEDIABRIDGE_DLL_SOURCES
+    src/Import/MpegTsAacFrames.cpp
     src/Probe/RiffPcmExtent.cpp
     src/Dll/ContainerProbeExports.cpp
     src/Probe/ContainerDependency.cpp
@@ -110,12 +111,16 @@ set(AVEMEDIABRIDGE_DLL_SOURCES
     src/Utils/JsonUtils.cpp
 )
 
+add_executable(AveMediaBridgeMpegTsAacIntegrityTests tests/MpegTsAacIntegrityTests.cpp)
+target_include_directories(AveMediaBridgeMpegTsAacIntegrityTests PRIVATE "${AVEMEDIABRIDGE_ROOT}/src")
+add_test(NAME AveMediaBridgeTests.mpegts_aac_integrity COMMAND AveMediaBridgeMpegTsAacIntegrityTests)
+
 include(cmake/AveMediaBridgeVorbis.cmake)
 target_link_libraries(AveMediaBridgeCore PUBLIC AveBridgeVorbis)
 
 function(add_bridge_dll target)
     add_library(${target} SHARED ${AVEMEDIABRIDGE_DLL_SOURCES})
-    target_link_libraries(${target} PRIVATE AveMediaBridgeCore advapi32)
+    target_link_libraries(${target} PRIVATE AveMediaBridgeCore advapi32 bcrypt)
     target_include_directories(${target} PRIVATE "${FFMPEG_INCLUDE_DIR}" "${AVEMEDIABRIDGE_ROOT}/src")
     target_compile_definitions(${target} PRIVATE AVEMEDIABRIDGE_BUILD_DLL)
 endfunction()
@@ -124,7 +129,6 @@ add_bridge_dll(AveMediaBridge)
 target_sources(AveMediaBridge PRIVATE
     src/Dll/MatroskaInspectExport.cpp src/Dll/CafAlacInspectExport.cpp
     src/Dll/VobAc3InspectExport.cpp src/Probe/QueuedSourceSha256.cpp)
-target_link_libraries(AveMediaBridge PRIVATE bcrypt)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -169,6 +173,9 @@ if(Python3_Interpreter_FOUND AND AVEMEDIABRIDGE_TEST_FFMPEG_CLI)
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")
     add_test(NAME AveMediaBridgeTests.flv_mp3_prefix
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/FlvMp3Prefix.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")
+    add_test(NAME AveMediaBridgeTests.mpegts_aac_recovery
+        COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/MpegTsAacRecovery.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")
     add_test(NAME AveMediaBridgeTests.combined_matroska_source
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/CombinedMatroskaSource.py"

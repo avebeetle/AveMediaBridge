@@ -220,6 +220,18 @@ For MPEG-TS-family containers with AAC:
 
 PTS span conversion uses the selected stream time base and actual stream sample rate.
 
+For streaming import, the selected AAC track has a separate physical integrity check.
+The importer observes 188-byte transport packets or 192-byte timestamped packets
+during the normal read. A proven missing transport packet or an incomplete selected
+audio payload can start recovery from the same open input. A timestamp jump alone
+is insufficient evidence of loss.
+
+Recovery must identify complete AAC frames and verify the prefix already submitted
+to the decoder. If successful, the imported count is the number of PCM frames actually
+written. The session reports the reason as `missing_mpegts_aac_packets` or
+`truncated_mpegts_aac_frame`. Missing frames are omitted. If a safe next frame
+boundary cannot be established, the import fails.
+
 ### MPEGPS MP2
 
 For MPEGPS with selected MP2 audio:

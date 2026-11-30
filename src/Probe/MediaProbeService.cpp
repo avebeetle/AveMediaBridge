@@ -16,6 +16,7 @@
 #include "../Ffmpeg/FfmpegDeleters.hpp"
 #include "../Ffmpeg/FfmpegStreamSelection.hpp"
 #include "Input/DemuxSession.hpp"
+#include "MpegTsAacPartialShape.hpp"
 #include "Input/ReaderInputError.hpp"
 
 #include <cmath>
@@ -1448,10 +1449,10 @@ static FastProbeResult runFastProbeImpl(
     }
 
     result.streamInfoFound = true;
+    auto selection = Ffmpeg::selectBestAudioStreamWithFirstAudioFallback(context);
+    if (selection.usedFirstAudioFallback && recoverTinyTransportAacShape(context))
+        selection = Ffmpeg::selectBestAudioStreamStrict(context);
     fillFastStreamDetails(result, context);
-
-    const Ffmpeg::AudioStreamSelection selection =
-        Ffmpeg::selectBestAudioStreamWithFirstAudioFallback(context);
     if (selection.streamIndex < 0) {
         if (source.isStable()) {
             throw Input::ReaderInputError(Input::ReaderInputFailure::Unsupported,
