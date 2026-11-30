@@ -87,6 +87,7 @@ if(AVEMEDIABRIDGE_READER_FIXTURE_ROOT)
 
     add_executable(AveMediaBridgeMediaInputDemuxTests
         tests/MediaInputDemuxTests.cpp
+        src/Probe/AviPcmIntegrity.cpp
         src/Input/MediaInputSource.cpp
         src/Input/DemuxSession.cpp
         src/Input/StableAvioInput.cpp

@@ -280,6 +280,7 @@ add_test(
 
 add_executable(AveMediaBridgeAudioPresentationEvidenceScanTests
     tests/AudioPresentationEvidenceScanTests.cpp
+    src/Probe/AviPcmIntegrity.cpp
     src/Probe/FrameCountPolicy.cpp
     src/Probe/PacketScan.cpp
     src/Input/StableInputContract.cpp
@@ -341,6 +342,7 @@ set(AVEMEDIABRIDGE_MATROSKA_CODEC_DELAY_EXPECTED_PROBE_FRAMES
 
 add_executable(AveMediaBridgeMatroskaCodecDelaySkipTests
     tests/MatroskaCodecDelaySkipTests.cpp
+    src/Probe/AviPcmIntegrity.cpp
     src/Probe/FrameCountPolicy.cpp
     src/Probe/PacketScan.cpp
     src/Input/StableInputContract.cpp
@@ -385,6 +387,7 @@ set(AVEMEDIABRIDGE_MP4_MP3_PRESENTATION_TEST_MEDIA
 
 add_executable(AveMediaBridgeMp4Mp3LoadingReadyPresentationTests
     tests/Mp4Mp3LoadingReadyPresentationTests.cpp
+    src/Probe/AviPcmIntegrity.cpp
     src/Probe/FrameCountPolicy.cpp
     src/Probe/PacketScan.cpp
     src/Input/StableInputContract.cpp
