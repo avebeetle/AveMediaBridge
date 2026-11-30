@@ -1670,8 +1670,13 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     Vorbis::Plan localPlan;
     const auto& linkPlan = preparedVorbis ? *preparedVorbis : localPlan;
     bool decodeVorbisLinks = false;
-    const auto physical = Probe::inspectPhysicalPcmExtent(formatContext, audioStream);
+    const auto physical = Probe::inspectPhysicalPcmExtent(formatContext, audioStream, [&] {
+        checkInput();
+        return pollImportCancel(callbacks, result);
+    });
+    if (!result.error.empty()) return result;
     result.preserveWholePcmFrames = physical.preserveWholeFrames;
+    if (physical.inconsistent) result.incompleteAudioReason = "pcm_extent_mismatch";
     if (physical.frames) {
         const auto bytesPerFrame = codecpar->ch_layout.nb_channels * sizeof(float);
         if (physical.frames > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()) / bytesPerFrame) {
@@ -1688,7 +1693,6 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         result.presentationBudgetFrames = physical.frames;
         result.presentationBudgetSource = result.totalPresentationEvidence.source;
         result.presentationBudgetReason = "verified_pcm_data_extent";
-        if (physical.inconsistent) result.incompleteAudioReason = "pcm_extent_mismatch";
     } else if (privateAac.frames) {
         result.totalPresentationEvidence = privateAac;
         result.diskPreflightEstimateKnown = true;
@@ -1828,7 +1832,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             // CAF can report EIO for the last 1..stride-1 bytes. After all
             // structurally proven whole frames have been decoded, only that
             // known fragment is left. Other read errors still fail normally.
-            if (physical.incompleteFrameEnd && result.physicalInputFrames == physical.frames)
+            if (physical.frames && physical.incompleteFrameEnd && result.physicalInputFrames == physical.frames)
                 return AVERROR_EOF;
             return result.pcmEdit.ranges.empty() ? av_read_frame(formatContext, packet)
                                                  : editReader.read(formatContext->pb, packet);

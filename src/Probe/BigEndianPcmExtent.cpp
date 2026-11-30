@@ -39,53 +39,85 @@ bool exactAiffRate(const std::uint8_t* rate80, unsigned rate) {
            !(significand & fractionMask);
 }
 
-PcmExtent inspectAiff(const PcmExtentInput& input) {
-    if (input.codec != AV_CODEC_ID_PCM_S16BE || input.headerBytes < 12 ||
-        !tag(input.header, "FORM") || !tag(input.header + 8, "AIFF")) return {};
+PcmExtent inspectAiff(const PcmExtentInput& input, bool aifc, const std::function<bool()>& continueImport) {
+    PcmExtent fallback;
     const std::uint64_t formEnd = 8ULL + AV_RB32(input.header + 4);
     // A truncated final SSND can still give an unambiguous count of whole frames.
-    if (formEnd < input.fileBytes) return {};
-    bool haveFormat = false, haveSound = false, incomplete = false;
+    const auto scanEnd = (std::min)(formEnd, input.fileBytes);
+    bool knownLayout = true;
+    bool haveVersion = false, haveFormat = false, haveSound = false, incomplete = false;
     std::uint64_t declared = 0, frames = 0, incompleteFrameEnd = 0, pos = 12;
-    for (unsigned chunks = 0; pos < input.fileBytes && chunks < kMaxChunks; ++chunks) {
+    for (unsigned chunks = 0; pos < scanEnd; ++chunks) {
+        if (chunks && chunks % kMaxChunks == 0) {
+            // The preview has a fixed read budget. Import may inspect further chunk
+            // headers to distinguish real samples from legal trailing block padding.
+            if (!continueImport) {
+                fallback.deferLoadingExtent = true;
+                return fallback;
+            }
+            if (!continueImport()) return {};
+            knownLayout = false;
+        }
         std::uint8_t chunk[8];
-        if (input.fileBytes - pos < sizeof(chunk) || !input.read(pos, chunk, sizeof(chunk))) return {};
+        if (scanEnd - pos < sizeof(chunk) || !input.read(pos, chunk, sizeof(chunk))) return fallback;
         pos += sizeof(chunk);
         const std::uint64_t size = AV_RB32(chunk + 4);
-        const auto available = input.fileBytes - pos;
+        const auto available = scanEnd - pos;
         const auto padded = size + (size & 1);
-        if (tag(chunk, "COMM")) {
-            std::uint8_t comm[18];
-            if (haveFormat || size != sizeof(comm) || size > available ||
-                !input.read(pos, comm, sizeof(comm)) || AV_RB16(comm) != input.channels ||
-                AV_RB16(comm + 6) != 16 || !exactAiffRate(comm + 8, input.rate)) return {};
+        if (aifc && tag(chunk, "FVER")) {
+            std::uint8_t version[4];
+            if (haveVersion || size != sizeof(version) || !input.read(pos, version, sizeof(version)) ||
+                AV_RB32(version) != 0xA2805140U) return fallback;
+            haveVersion = true;
+        } else if (tag(chunk, "COMM")) {
+            // AIFC adds the compression tag and a Pascal string after the AIFF fields.
+            std::uint8_t comm[23];
+            const std::size_t required = aifc ? sizeof(comm) : 18;
+            if (haveFormat || size < required || (!aifc && size != required) || size > available ||
+                !input.read(pos, comm, required) || AV_RB16(comm) != input.channels ||
+                AV_RB16(comm + 6) != 16 || !exactAiffRate(comm + 8, input.rate)) return fallback;
+            if (aifc) {
+                const auto nameEnd = required + comm[22];
+                if (AV_RL32(comm + 18) != input.codecTag ||
+                    (size != nameEnd && size != nameEnd + (nameEnd & 1))) return fallback;
+            }
             haveFormat = true;
             declared = AV_RB32(comm + 2);
         } else if (tag(chunk, "SSND")) {
             std::uint8_t ssnd[8];
             const auto bytesPresent = (std::min)(size, available);
-            if (haveSound || bytesPresent < sizeof(ssnd) ||
-                !input.read(pos, ssnd, sizeof(ssnd)) || AV_RB32(ssnd + 4) != 0) return {};
+            if (haveSound) return {};
+            if (bytesPresent < sizeof(ssnd) || !input.read(pos, ssnd, sizeof(ssnd))) return fallback;
+            // Block-aligned SSND may have whole frames of padding after the audio.
+            // COMM is needed for end trim even with uncompressed 16-bit samples.
+            if (AV_RB32(ssnd + 4) != 0) return {};
             const std::uint64_t offset = AV_RB32(ssnd);
-            if (offset > bytesPresent - sizeof(ssnd)) return {};
+            if (offset > bytesPresent - sizeof(ssnd)) return fallback;
+            fallback.preserveWholeFrames = !aifc;
             const auto pcmBytes = bytesPresent - sizeof(ssnd) - offset;
             frames = pcmBytes / input.alignment;
             haveSound = true;
             if (pcmBytes % input.alignment) incompleteFrameEnd = pos + bytesPresent;
             incomplete = size > available || incompleteFrameEnd != 0;
             if (size > available) {
-                pos = input.fileBytes;
+                pos = scanEnd;
                 break;
             }
         } else if (!aiffMetadata(chunk)) {
-            return {};
+            knownLayout = false;
         }
-        if (padded > available) return {};
+        if (padded > available) return fallback;
         pos += padded;
     }
-    if (pos != input.fileBytes || !haveFormat || !haveSound ||
-        (formEnd != input.fileBytes && !incomplete)) return {};
-    return {frames, incomplete || declared != frames, incompleteFrameEnd};
+    if (pos != scanEnd || formEnd < input.fileBytes || (aifc && !haveVersion) || !haveFormat || !haveSound ||
+        (formEnd != input.fileBytes && !incomplete)) return fallback;
+    // Defer the ruler for an unfamiliar layout. Both PCM profiles and the lack
+    // of block padding have now been confirmed on the same input as the decoder.
+    fallback.preserveWholeFrames = true;
+    fallback.incompleteFrameEnd = incompleteFrameEnd;
+    fallback.inconsistent = incomplete || (knownLayout && declared != frames);
+    if (knownLayout) fallback.frames = frames;
+    return fallback;
 }
 
 PcmExtent inspectCaf(const PcmExtentInput& input) {
@@ -128,11 +160,23 @@ PcmExtent inspectCaf(const PcmExtentInput& input) {
 
 }  // namespace
 
-PcmExtent inspectBigEndianPcmExtent(const PcmExtentInput& input) {
+PcmExtent inspectBigEndianPcmExtent(const PcmExtentInput& input, const std::function<bool()>& continueImport) {
     if (!input.demuxer || !input.header || input.rate == 0 ||
         (input.channels != 1 && input.channels != 2) || input.alignment != input.channels * 2)
         return {};
-    if (!std::strcmp(input.demuxer, "aiff")) return inspectAiff(input);
+    if (!std::strcmp(input.demuxer, "aiff")) {
+        if (input.headerBytes < 12 || !tag(input.header, "FORM")) return {};
+        const bool aifc = tag(input.header + 8, "AIFC");
+        if (aifc) {
+            const bool nativeCodec =
+                (input.codec == AV_CODEC_ID_PCM_S16BE && input.codecTag == MKTAG('N', 'O', 'N', 'E')) ||
+                (input.codec == AV_CODEC_ID_PCM_S16LE && input.codecTag == MKTAG('s', 'o', 'w', 't'));
+            if (!nativeCodec) return {};
+        } else if (!tag(input.header + 8, "AIFF") || input.codec != AV_CODEC_ID_PCM_S16BE) {
+            return {};
+        }
+        return inspectAiff(input, aifc, continueImport);
+    }
     if (!std::strcmp(input.demuxer, "caf")) return inspectCaf(input);
     return {};
 }

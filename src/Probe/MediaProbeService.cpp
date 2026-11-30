@@ -211,7 +211,7 @@ void estimateFastDurationAndFrames(
     const double streamSeconds = secondsFromStreamDuration(audioStream);
     result.totalPresentation = physical.frames ? physical.evidence(codecpar->sample_rate)
         : makeStreamTotalPresentationEvidence(formatContext, audioStream);
-    if (!physical.frames && physical.preserveWholeFrames) {
+    if (!physical.frames && (physical.preserveWholeFrames || physical.deferLoadingExtent)) {
         document.pcmLoadingExtentUnproven = true;
         result.totalPresentation = {};
         if (physical.impossibleDeclaration) return;

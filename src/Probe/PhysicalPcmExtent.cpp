@@ -28,7 +28,8 @@ bool PcmExtentInput::read(std::uint64_t offset, std::uint8_t* data, std::size_t 
     return true;
 }
 
-PcmExtent inspectPhysicalPcmExtent(const AVFormatContext* format, const AVStream* stream) {
+PcmExtent inspectPhysicalPcmExtent(const AVFormatContext* format, const AVStream* stream,
+                                  const std::function<bool()>& continueImport) {
     if (!format || !format->iformat || !format->iformat->name || !stream || !stream->codecpar ||
         stream->index < 0 || static_cast<unsigned>(stream->index) >= format->nb_streams ||
         format->streams[stream->index] != stream) return {};
@@ -54,18 +55,18 @@ PcmExtent inspectPhysicalPcmExtent(const AVFormatContext* format, const AVStream
     if (Input::readSource(pinned, 0, header.data(), size, actual) != AMBI_OK || actual != size)
         throw std::runtime_error("could not read PCM container header");
     const PcmExtentInput input{header.data(), size, pinned.byteSize, codec.codec_id,
+        codec.codec_tag,
         static_cast<unsigned>(codec.ch_layout.nb_channels), static_cast<unsigned>(codec.sample_rate),
         static_cast<unsigned>(codec.block_align), format->iformat->name, pinned};
-    auto extent = name == "aiff" || name == "caf" ? inspectBigEndianPcmExtent(input)
-                                                       : inspectWideWavePcmExtent(input);
-    // Native AIFF and Wave PCM have no presentation end trim. In an
-    // unfamiliar layout, COMM/fact cannot discard complete decoded frames.
-    const bool nativeAiff = name == "aiff" && codec.codec_id == AV_CODEC_ID_PCM_S16BE &&
-        size >= 12 && !std::memcmp(header.data(), "FORM", 4) && !std::memcmp(header.data() + 8, "AIFF", 4);
+    auto extent = name == "aiff" || name == "caf" ? inspectBigEndianPcmExtent(input, continueImport)
+                                                   : inspectWideWavePcmExtent(input);
+    // For PCM profiles without end padding, compare the declared length at EOF.
+    // COMM/fact alone cannot discard complete decoded frames in those profiles.
+    const bool nativeAiff = name == "aiff" && (extent.preserveWholeFrames || extent.deferLoadingExtent);
     const bool nativeRf64 = name == "wav" && size >= 12 && !std::memcmp(header.data(), "RF64", 4) &&
         !std::memcmp(header.data() + 8, "WAVE", 4);
     const bool nativeWave = codec.codec_id == AV_CODEC_ID_PCM_S16LE && (nativeRf64 || name == "w64");
-    extent.preserveWholeFrames = extent.frames != 0 || nativeAiff || nativeWave;
+    extent.preserveWholeFrames = extent.preserveWholeFrames || extent.frames != 0 || nativeWave;
     // AIFF's demuxer takes nb_frames directly from COMM. Its duration may
     // instead come from a generic estimate when the declaration is absent.
     if (nativeAiff && stream->nb_frames > 0)

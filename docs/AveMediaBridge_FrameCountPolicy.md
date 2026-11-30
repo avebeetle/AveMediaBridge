@@ -344,6 +344,18 @@ metadata after the audio. Container padding, the AIFF SSND offset and CAF edit
 count bytes are excluded. The resulting `physical_pcm_extent` is suitable for
 the initial ruler. Import decodes the audio once and verifies its final length.
 
+This also covers AIFF-C version 1 with uncompressed 16-bit PCM tagged
+`NONE` (big-endian) or `sowt` (little-endian). The compression tag and
+the selected decoder must agree. In a recognized layout, SSND bytes establish
+the length even when COMM declares fewer frames. Other layouts of these
+two PCM profiles use the native AIFF fallback described below when the raw
+COMM fields and a single non-block-aligned SSND have been verified. A nonzero
+SSND block size permits trailing alignment bytes even in uncompressed AIFF
+and AIFF-C. These files retain the declared presentation end. If 32 chunk
+headers are insufficient, the probe defers the ruler. During import the
+header walk can continue, checking cancellation and skipping over audio and
+metadata bodies, to distinguish padding from additional complete samples.
+
 If a recognized layout declares a conflicting frame count or the PCM data
 ends early, import retains complete frames and reports `pcm_extent_mismatch`.
 An incomplete frame contains insufficient bytes for all channels. A source

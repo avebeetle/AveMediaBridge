@@ -25,12 +25,38 @@ def wave_format(channels, rate):
     return struct.pack('<HHIIHH', 1, channels, rate, rate * channels * 2, channels * 2, 16)
 
 
-def aiff(values, channels, rate, declared):
+def aiff(values, channels, rate, declared, offset=0, block_size=0):
     exponent = rate.bit_length() - 1
     extended = struct.pack('>HQ', 16383 + exponent, rate << (63 - exponent))
     comm = struct.pack('>HIH', channels, declared, 16) + extended
-    ssnd = bytes(8) + struct.pack(f'>{len(values)}h', *values)
+    ssnd = struct.pack('>II', offset, block_size) + b'\xa5' * offset + struct.pack(f'>{len(values)}h', *values)
     body = b'AIFFCOMM' + struct.pack('>I', len(comm)) + comm + b'SSND' + struct.pack('>I', len(ssnd)) + ssnd
+    return b'FORM' + struct.pack('>I', len(body)) + body
+
+
+def aifc(values, channels, rate, declared, codec, offset=0, application_chunk=None, bits=16, block_size=0):
+    def chunk(tag, payload):
+        return tag + struct.pack('>I', len(payload)) + payload + bytes(len(payload) % 2)
+
+    exponent = rate.bit_length() - 1
+    extended = struct.pack('>HQ', 16383 + exponent, rate << (63 - exponent))
+    comm = struct.pack('>HIH', channels, declared, bits) + extended + codec + b'\x03PCM'
+    byte_order = {b'NONE': '>', b'sowt': '<'}[codec]
+    pcm = struct.pack(f'{byte_order}{len(values)}h', *values)
+    sound = struct.pack('>II', offset, block_size) + b'\xa5' * offset + pcm
+    body = b'AIFC' + chunk(b'FVER', struct.pack('>I', 0xA2805140))
+    if application_chunk == 'before':
+        body += chunk(b'APPL', b'AV01')
+    body += chunk(b'COMM', comm)
+    if application_chunk == 'after':
+        body += chunk(b'APPL', b'AV01')
+    return chunk(b'FORM', body + chunk(b'SSND', sound))
+
+
+def many_annotations(contents):
+    # 32 annotations of 16 bytes preserve alignment and move COMM and SSND past the quick probe.
+    annotations = (b'ANNO' + struct.pack('>I', 8) + b'abcdefgh') * 32
+    body = contents[8:12] + annotations + contents[12:]
     return b'FORM' + struct.pack('>I', len(body)) + body
 
 
@@ -70,7 +96,7 @@ def caf(pcm, channels, rate, tagged):
 
 
 def verify(lib, base, name, contents, expected, channels, rate, partial=False, fallback=False,
-           impossible=False):
+           impossible=False, generic=False):
     path = base / name
     path.write_bytes(contents)
     frames = len(expected) // (channels * 4)
@@ -78,13 +104,18 @@ def verify(lib, base, name, contents, expected, channels, rate, partial=False, f
     assert lib.AveMediaBridge_ProbeToJson(str(path), str(probe_file)) == 0, name
     probe = json.loads(probe_file.read_bytes())
     probe_frames = probe['decodedSampleFrames']
-    assert bool(probe.get('pcmLoadingExtentUnproven')) == fallback, (name, probe)
-    if fallback:
+    if generic:
+        assert probe['decodedSampleFramesSource'] != 'physical_pcm_extent', (name, probe)
+    elif fallback:
+        assert probe.get('pcmLoadingExtentUnproven'), (name, probe)
         assert probe['decodedSampleFramesTrust'] == 'unknown' and probe['durationKind'] != 'exact', (name, probe)
         if impossible:
             assert not probe_frames and not probe['estimatedDecodedBytes'], (name, probe)
     else:
+        assert not probe.get('pcmLoadingExtentUnproven'), (name, probe)
         assert probe['frames'] == probe_frames == frames, (name, probe_frames, frames)
+        assert (probe['durationKind'], probe['decodedSampleFramesTrust'], probe['decodedSampleFramesSource']) == (
+            'exact', 'authoritative', 'physical_pcm_extent'), (name, probe)
         assert abs(probe['durationSec'] * rate - frames) < 0.01, (name, probe['durationSec'])
 
     for mode in ('ordinary', 'guarded'):
@@ -103,10 +134,69 @@ def verify(lib, base, name, contents, expected, channels, rate, partial=False, f
         reason = 'pcm_extent_mismatch' if partial else None
         assert info.get('incompleteAudioReason') == meta.get('incompleteAudioReason') == reason, (name, mode, info)
         budget = meta['presentationBudget']
+        if generic:
+            continue
         assert not budget['packetScanExecuted'], (
             name, mode, budget['reason'], budget['frames'], budget['packetScanExecuted'])
         if not fallback:
             assert budget['known'] and budget['frames'] == frames, (name, mode, budget['frames'])
+
+
+def verify_aifc(lib, base):
+    for channels, rate in ((1, 48000), (2, 44100)):
+        for codec in (b'NONE', b'sowt'):
+            for frames in (1, 1023, 1024, 1025, 8193):
+                values = samples(frames, channels)
+                expected = struct.pack(f'<{len(values)}f', *(v / 32768 for v in values))
+                prefix = f'{codec.decode()}-{channels}-{frames}'
+                exact = aifc(values, channels, rate, frames, codec)
+                verify(lib, base, prefix + '.aifc', exact, expected, channels, rate)
+                if frames == 1:
+                    continue
+                for label, declared in (('low', frames - 1), ('high', frames + 1)):
+                    contents = aifc(values, channels, rate, declared, codec)
+                    verify(lib, base, f'{prefix}-{label}.aifc', contents, expected, channels, rate,
+                           partial=True)
+                if channels == 2 and frames in (1023, 1024, 1025):
+                    # Leave one, two or three missing bytes in the last stereo frame.
+                    # The damaged SSND tail is still detectable when COMM counts only whole frames.
+                    cut = {1023: 1, 1024: 2, 1025: 3}[frames]
+                    for appl in ('before', 'after'):
+                        for declared in (frames, frames - 1):
+                            contents = aifc(values, channels, rate, declared, codec, application_chunk=appl)
+                            verify(lib, base, f'{prefix}-appl-{appl}-{declared}-cut.aifc', contents[:-cut],
+                                   expected[:-channels * 4], channels, rate, partial=True, fallback=True)
+                if frames == 1024:
+                    for cut in range(1, channels * 2):
+                        verify(lib, base, f'{prefix}-cut-{cut}.aifc', exact[:-cut], expected[:-channels * 4],
+                               channels, rate, partial=True)
+                    offset = aifc(values, channels, rate, frames, codec, offset=3)
+                    verify(lib, base, prefix + '-offset.aifc', offset, expected, channels, rate)
+                    for label, declared, appl in (('exact', frames, 'after'), ('low', frames - 1, 'after'),
+                                                  ('before-low', frames - 1, 'before')):
+                        contents = aifc(values, channels, rate, declared, codec, application_chunk=appl)
+                        verify(lib, base, f'{prefix}-appl-{label}.aifc', contents, expected,
+                               channels, rate, partial=(declared != frames), fallback=True)
+                    # Audio starts on a block boundary and ends one whole frame before the last block ends.
+                    for label, appl, offset in (('block', None, 6), ('appl-block', 'before', 10)):
+                        aligned = aifc(values, channels, rate, frames - 1, codec, offset=offset,
+                                       block_size=16, application_chunk=appl)
+                        assert (aligned.index(b'SSND') + 16 + offset) % 16 == len(aligned) % 16 == 0
+                        verify(lib, base, f'{prefix}-{label}.aifc', aligned, expected[:-channels * 4],
+                               channels, rate, generic=True)
+                        if appl is None:
+                            verify(lib, base, prefix + '-many-block.aifc', many_annotations(aligned),
+                                   expected[:-channels * 4], channels, rate, generic=True)
+                    low = aifc(values, channels, rate, frames - 1, codec)
+                    verify(lib, base, prefix + '-many-low.aifc', many_annotations(low), expected,
+                           channels, rate, partial=True, fallback=True)
+                    if codec == b'NONE':
+                        # FFmpeg exposes the storage width as 16 for 12-bit uncompressed PCM.
+                        values12 = [v & ~15 for v in values]
+                        expected12 = struct.pack(f'<{len(values12)}f', *(v / 32768 for v in values12))
+                        narrow = aifc(values12, channels, rate, frames - 1, codec, bits=12)
+                        verify(lib, base, prefix + '-12bit.aifc', narrow, expected12[:-channels * 4],
+                               channels, rate, generic=True)
 
 
 def main(dll_path, dependencies):
@@ -117,6 +207,7 @@ def main(dll_path, dependencies):
         lib.AveMediaBridge_ImportAudioToSessionGuardedV1.argtypes = [ctypes.POINTER(GuardedOptions)]
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            verify_aifc(lib, base)
             for channels, rate in ((1, 48000), (2, 44100)):
                 for frames in (1, 1023, 1024, 1025, 8193):
                     values = samples(frames, channels)
@@ -139,6 +230,15 @@ def main(dll_path, dependencies):
                     for suffix, contents, partial in cases:
                         verify(lib, base, f'{channels}-{frames}-{suffix}', contents, expected, channels, rate, partial)
                     if frames == 1024:
+                        aligned = aiff(values, channels, rate, frames - 1, offset=10, block_size=16)
+                        assert aligned.index(b'SSND') + 16 + 10 == 64 and len(aligned) % 16 == 0
+                        verify(lib, base, f'{channels}-block.aiff', aligned, expected[:-channels * 4],
+                               channels, rate, generic=True)
+                        verify(lib, base, f'{channels}-many-block.aiff', many_annotations(aligned),
+                               expected[:-channels * 4], channels, rate, generic=True)
+                        low = aiff(values, channels, rate, frames - 1)
+                        verify(lib, base, f'{channels}-many-low.aiff', many_annotations(low), expected,
+                               channels, rate, partial=True, fallback=True)
                         # Data in each base container is aligned and ends at EOF at this length.
                         for suffix, contents, _ in cases:
                             if suffix.startswith('base.'):
