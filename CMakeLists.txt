@@ -174,6 +174,10 @@ if(Python3_Interpreter_FOUND AND AVEMEDIABRIDGE_TEST_FFMPEG_CLI)
     add_test(NAME AveMediaBridgeTests.flv_mp3_prefix
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/FlvMp3Prefix.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")
+    add_test(NAME AveMediaBridgeTests.ogg_opus_page_loss
+        COMMAND "${Python3_EXECUTABLE}" -B "${AVEMEDIABRIDGE_ROOT}/tests/OggOpusPageLoss.py"
+            "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}"
+            "$<TARGET_FILE:AveMediaBridgeOggOpusSequentialPresentationTests>")
     add_test(NAME AveMediaBridgeTests.mpegts_aac_recovery
         COMMAND "${Python3_EXECUTABLE}" "${AVEMEDIABRIDGE_ROOT}/tests/MpegTsAacRecovery.py"
             "$<TARGET_FILE:AveMediaBridge>" "${FFMPEG_BIN_DIR}" "${AVEMEDIABRIDGE_TEST_FFMPEG_CLI}")

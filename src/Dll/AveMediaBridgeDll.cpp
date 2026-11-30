@@ -1777,6 +1777,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             return result.pcmEdit.ranges.empty() ? av_read_frame(formatContext, packet)
                                                  : editReader.read(formatContext->pb, packet);
         };
+        Probe::OggOpusPageLoss opusPageLoss(formatContext, audioStream);
         const bool flvMp3 = Probe::isFlvMp3(formatContext, audioStream);
         Probe::FlvMp3Packets flvPackets;
         const bool transportAac = observedTransport && codecpar->codec_id == AV_CODEC_ID_AAC &&
@@ -1813,6 +1814,10 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             }
             if (packet->stream_index == audioStreamIndex) {
                 ++result.decode.audioPackets;
+                if (!opusPageLoss.observe(*packet)) {
+                    result.error = "Could not verify the selected Ogg Opus audio pages.";
+                    return result;
+                }
                 if (flvMp3 && !flvPackets.acceptFrame(*packet,
                         Probe::parseMpegFrameHeader(packet->data, (std::max)(packet->size, 0)))) {
                     if (flvPackets.invalid()) {
@@ -1859,6 +1864,11 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             return result;
         }
 
+        if (!opusPageLoss.finish()) {
+            result.error = "Could not verify the final Ogg Opus audio pages.";
+            return result;
+        }
+        if (opusPageLoss.missingAudio()) result.incompleteAudioReason = "missing_ogg_opus_audio_pages";
         if (transportAac) {
             observedTransport->finish();
             transportDamage = observedTransport->reason(audioStream->id);

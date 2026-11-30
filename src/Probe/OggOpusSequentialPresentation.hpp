@@ -88,6 +88,34 @@ struct OggOpusPacketDurationResult {
     int samples48k = 0;
 };
 
+// Observes the selected packets from the same open input, independent of probe.json.
+class OggOpusPageLoss {
+public:
+    OggOpusPageLoss(AVFormatContext* input, const AVStream* stream) noexcept;
+    bool observe(const AVPacket& packet);
+    bool finish();
+    bool missingAudio() const noexcept { return pastLoss_ || (loss_ && !ambiguous_); }
+
+private:
+    enum class Boundary { Unknown, SameSerial, NewSerial, AudioGap, IoFailure };
+    Boundary inspectBoundary();
+
+    AVIOContext* io_ = nullptr;
+    const AVStream* stream_ = nullptr;
+    int streamCount_ = 0;
+    std::int64_t previous_ = -1;
+    std::int64_t current_ = -1;
+    std::int64_t checked_ = -1;
+    Boundary last_ = Boundary::Unknown;
+    int inspections_ = 0;
+    std::size_t bytesRemaining_ = 1024 * 1024;
+    std::int64_t expectedPts_ = AV_NOPTS_VALUE;
+    std::int64_t packetFrames_ = 0;
+    bool pastLoss_ = false;
+    bool loss_ = false;
+    bool ambiguous_ = false;
+};
+
 struct OggOpusSelectedStreamIdentity {
     int opusStreamOrdinal = -1;
     std::uint32_t logicalStreamCount = 0;

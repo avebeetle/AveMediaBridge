@@ -318,6 +318,30 @@ Other layouts, including RF64 and trailing chunks, keep the packet cross-check.
 The decoder still reads the entire audio. This proof concerns audio length;
 AveVoice controls the independent source fingerprint and its publication.
 
+## Incomplete Ogg Opus audio
+
+During import the selected Ogg Opus packets supply their page offsets and clock.
+A forward time jump, or a short packet total at EOF, can trigger a bounded
+inspection on the same seekable input. The two selected pages must have valid
+CRCs and the same logical stream serial, skip forward in sequence, and have a
+granule difference larger than the complete Opus packets on the later page.
+This also handles a gap immediately before the final trimmed page. A backwards
+clock on the same link can mean reordering and invalidates tentative evidence.
+A new link has its own clock.
+
+Proven loss sets `incompleteAudioReason=missing_ogg_opus_audio_pages` in the
+two session metadata files. The decoder supplies all output PCM. The warning
+does not estimate an amount to fill or trim. Near EOF the surviving input can
+be compatible with more than one original trim value. An absent EOS, invalid
+CRC, a sequence number alone, or a gap in another stream cannot establish
+this particular reason. The optional probe document cannot supply the warning.
+
+Continuous clocks with matching packet totals require no extra reads. The
+verification is bounded across the import (16 boundaries, 1 MiB of page bytes)
+and across an individual boundary (256 KiB between selected page offsets,
+at most 16 following pages). Unverified boundaries do not establish this
+specific warning. These are import diagnostics and confer no length authority.
+
 ## Refactor Safety
 
 When extracting this policy into `src/Probe/FrameCountPolicy.hpp/.cpp`, keep the input/output value model explicit:

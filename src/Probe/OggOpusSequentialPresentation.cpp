@@ -641,8 +641,9 @@ struct OggPage {
 
 enum class PageReadStatus { Page, Eof, Error };
 
+template<class Reader>
 PageReadStatus readOggPage(
-    ForwardFileReader& reader,
+    Reader& reader,
     OggPage& page,
     OggOpusSequentialReason& reason) {
     page = {};
@@ -719,6 +720,52 @@ PageReadStatus readOggPage(
     page.serial = little32(header.data() + 14);
     page.sequence = little32(header.data() + 18);
     return PageReadStatus::Page;
+}
+
+class PacketPageReader {
+public:
+    PacketPageReader(AVIOContext* io, std::size_t& bytesRemaining) noexcept
+        : io_(io), bytesRemaining_(bytesRemaining) {}
+    std::int64_t position() const { return avio_tell(io_); }
+    bool readExact(void* output, std::size_t count, bool& cleanEof) {
+        if (count > bytesRemaining_) {
+            cleanEof = false;
+            return false;
+        }
+        bytesRemaining_ -= count;
+        const int got = avio_read(io_, static_cast<unsigned char*>(output), static_cast<int>(count));
+        cleanEof = got == AVERROR_EOF;
+        return got == static_cast<int>(count);
+    }
+    OggOpusSequentialReason reason() const {
+        return io_->error < 0 && io_->error != AVERROR_EOF ?
+            OggOpusSequentialReason::InputReadFailed : OggOpusSequentialReason::NotEligible;
+    }
+private:
+    AVIOContext* io_;
+    std::size_t& bytesRemaining_;
+};
+
+int completeAudioPageDuration(const OggPage& page, int streamCount) {
+    if (page.bos() || page.continued() || page.segments.empty() || page.segments.back() == 255)
+        return 0;
+    std::size_t offset = 0;
+    std::size_t packetStart = 0;
+    int duration = 0;
+    for (const auto lace : page.segments) {
+        offset += lace;
+        if (lace == 255) continue;
+        const auto size = offset - packetStart;
+        if (!size) return 0;
+        const auto* packet = page.body.data() + packetStart;
+        if (size >= 8 && (!std::memcmp(packet, "OpusHead", 8) || !std::memcmp(packet, "OpusTags", 8)))
+            return 0;
+        const auto parsed = parseOggOpusPacketDuration(packet, size, streamCount);
+        if (!parsed.valid) return 0;
+        duration += parsed.samples48k;
+        packetStart = offset;
+    }
+    return duration;
 }
 
 struct SerialState {
@@ -965,6 +1012,119 @@ bool currentFileIdentity(
 }
 
 }  // namespace
+
+OggOpusPageLoss::OggOpusPageLoss(AVFormatContext* input, const AVStream* stream) noexcept {
+    if (!input || !input->iformat || !formatListContains(input->iformat->name, "ogg") ||
+        !input->pb || !(input->pb->seekable & AVIO_SEEKABLE_NORMAL) ||
+        !stream || !stream->codecpar || stream->codecpar->codec_id != AV_CODEC_ID_OPUS ||
+        stream->time_base.num != 1 || stream->time_base.den != kCanonicalOpusSampleRate ||
+        stream->codecpar->extradata_size <= 0) return;
+    const auto head = parseOpusHead(stream->codecpar->extradata, stream->codecpar->extradata_size);
+    if (!head.valid) return;
+    io_ = input->pb;
+    stream_ = stream;
+    streamCount_ = head.streamCount;
+}
+
+OggOpusPageLoss::Boundary OggOpusPageLoss::inspectBoundary() {
+    if (current_ < 0) return Boundary::Unknown;
+    if (checked_ == current_) return last_;
+    checked_ = current_;
+    last_ = Boundary::Unknown;
+    // FFmpeg's packet positions identify the selected Ogg pages. A sparse
+    // multiplexer or an arbitrary number of empty pages cannot force a full scan.
+    if (previous_ < 0 || current_ <= previous_ || current_ - previous_ > 256 * 1024 ||
+        inspections_ >= 16 || bytesRemaining_ < 27) return last_;
+    ++inspections_;
+    const auto saved = avio_tell(io_);
+    if (saved < 0 || (io_->error < 0 && io_->error != AVERROR_EOF)) return Boundary::IoFailure;
+    const int savedEof = io_->eof_reached;
+    const int savedError = io_->error;
+    PacketPageReader reader(io_, bytesRemaining_);
+    auto examine = [&]() {
+        const auto position = avio_seek(io_, previous_, SEEK_SET);
+        if (position == AVERROR(ENOSYS) || position == AVERROR(ESPIPE)) return Boundary::Unknown;
+        if (position != previous_) return Boundary::IoFailure;
+        OggPage previous, page;
+        OggOpusSequentialReason reason = OggOpusSequentialReason::NotEligible;
+        if (readOggPage(reader, previous, reason) != PageReadStatus::Page) return Boundary::Unknown;
+        bool selectedBetween = false;
+        for (int count = 0; count < 16; ++count) {
+            const auto offset = reader.position();
+            if (offset <= previous_ || offset > current_) return Boundary::Unknown;
+            if (readOggPage(reader, page, reason) != PageReadStatus::Page) return Boundary::Unknown;
+            if (offset != current_) {
+                selectedBetween |= page.serial == previous.serial;
+                continue;
+            }
+            if (previous.serial != page.serial) return Boundary::NewSerial;
+            const std::uint32_t step = page.sequence - previous.sequence;
+            if (selectedBetween || step <= 1 || step >= 0x80000000u ||
+                previous.eos() || previous.granule <= 0 || page.granule <= previous.granule ||
+                !completeAudioPageDuration(previous, streamCount_))
+                return Boundary::SameSerial;
+            const int duration = completeAudioPageDuration(page, streamCount_);
+            // EOS can trim the final packet. Prove a deficit even when the
+            // entire untrimmed duration of this page is allowed.
+            return duration && page.granule - previous.granule > duration ?
+                Boundary::AudioGap : Boundary::SameSerial;
+        }
+        return Boundary::Unknown;
+    };
+    const auto observed = examine();
+    const bool ioError = io_->error < 0 && io_->error != AVERROR_EOF;
+    if (avio_seek(io_, saved, SEEK_SET) != saved || ioError) return Boundary::IoFailure;
+    io_->eof_reached = savedEof;
+    io_->error = savedError;
+    return last_ = observed;
+}
+
+bool OggOpusPageLoss::observe(const AVPacket& packet) {
+    if (!io_) return true;
+    if (packet.pos != current_) {
+        previous_ = current_;
+        current_ = packet.pos;
+        checked_ = -1;
+    }
+    if (packet.pos < 0 || packet.pts == AV_NOPTS_VALUE || packet.duration <= 0 ||
+        packet.pts > (std::numeric_limits<std::int64_t>::max)() - packet.duration ||
+        packetFrames_ > (std::numeric_limits<std::int64_t>::max)() - packet.duration) {
+        ambiguous_ = true;
+        expectedPts_ = AV_NOPTS_VALUE;
+        return true;
+    }
+    // Once a link has evidence of loss, forward clock jumps in that link
+    // need no further IO. A backwards reset may still revoke the evidence.
+    if (expectedPts_ != AV_NOPTS_VALUE &&
+        (packet.pts < expectedPts_ || (packet.pts > expectedPts_ && !loss_ && !ambiguous_))) {
+        const auto boundary = inspectBoundary();
+        if (boundary == Boundary::IoFailure) return false;
+        if (boundary == Boundary::NewSerial) {
+            pastLoss_ |= loss_ && !ambiguous_;
+            loss_ = ambiguous_ = false;
+            packetFrames_ = 0;
+        } else if (packet.pts < expectedPts_) {
+            // A backwards clock on the same logical stream can return the
+            // apparently missing pages later in the file.
+            ambiguous_ = true;
+        } else {
+            loss_ |= boundary == Boundary::AudioGap;
+        }
+    }
+    expectedPts_ = packet.pts + packet.duration;
+    packetFrames_ += packet.duration;
+    return true;
+}
+
+bool OggOpusPageLoss::finish() {
+    if (!io_ || stream_->duration <= packetFrames_ || ambiguous_ || loss_) return true;
+    // Loss immediately before EOS can have continuous demux timestamps.
+    // A duration mismatch only triggers the check against the physical pages.
+    const auto boundary = inspectBoundary();
+    if (boundary == Boundary::IoFailure) return false;
+    loss_ = boundary == Boundary::AudioGap;
+    return true;
+}
 
 OggOpusPacketDurationResult parseOggOpusPacketDuration(
     const std::uint8_t* packet,

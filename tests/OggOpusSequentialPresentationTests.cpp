@@ -499,6 +499,69 @@ bool runProbeAndHandoffIntegration(
     return ok;
 }
 
+// The reader used by the observer is independently positioned in this test so
+// that offset zero, an interior offset and an actual EOF can all be exercised.
+enum class SeekFault { None, Inspect, Restore, Unsupported };
+thread_local SeekFault seekFault = SeekFault::None;
+thread_local std::int64_t savedOffset = -1;
+thread_local std::int64_t (*originalTestSeek)(void*, std::int64_t, int) = nullptr;
+std::int64_t testSeek(void* data, std::int64_t pos, int whence) {
+    if (whence == SEEK_SET && seekFault == SeekFault::Unsupported && pos != savedOffset)
+        return AVERROR(ESPIPE);
+    if (whence == SEEK_SET && ((seekFault == SeekFault::Restore && pos == savedOffset) ||
+        (seekFault == SeekFault::Inspect && pos != savedOffset))) return AVERROR(EIO);
+    return originalTestSeek(data, pos, whence);
+}
+
+bool packetObservationIo(const std::filesystem::path& file, std::int64_t saved,
+    bool expectedLoss, SeekFault fault = SeekFault::None) {
+    OpenedMedia media;
+    if (!openSelected(file, media)) return false;
+    AVIOContext* io = nullptr;
+    if (avio_open(&io, file.u8string().c_str(), AVIO_FLAG_READ) < 0) return false;
+    io->direct = 1;
+    bool ok = true;
+    if (saved == -1) {
+        saved = avio_size(io);
+        unsigned char byte = 0;
+        ok &= avio_seek(io, saved, SEEK_SET) == saved && avio_read(io, &byte, 1) == AVERROR_EOF;
+    } else {
+        ok &= avio_seek(io, saved, SEEK_SET) == saved;
+    }
+    const int savedEof = io->eof_reached;
+    const int savedError = io->error;
+    const auto originalBytes = io->bytes_read;
+    originalTestSeek = io->seek;
+    io->seek = testSeek;
+    savedOffset = saved;
+    seekFault = fault;
+    AVFormatContext observationInput{};
+    observationInput.iformat = media.context->iformat;
+    observationInput.pb = io;
+    Probe::OggOpusPageLoss tracker(&observationInput, media.selected);
+    AVPacket* packet = av_packet_alloc();
+    bool readOk = packet != nullptr;
+    while (readOk && av_read_frame(media.context, packet) >= 0) {
+        if (packet->stream_index == media.selected->index) readOk = tracker.observe(*packet);
+        av_packet_unref(packet);
+        if (readOk) ok &= avio_tell(io) == saved && io->eof_reached == savedEof && io->error == savedError;
+    }
+    if (readOk) readOk = tracker.finish();
+    if (fault == SeekFault::Inspect || fault == SeekFault::Restore) {
+        ok &= !readOk;
+    } else {
+        ok &= readOk && tracker.missingAudio() == expectedLoss;
+        ok &= avio_tell(io) == saved && io->eof_reached == savedEof && io->error == savedError;
+        if (!expectedLoss) ok &= io->bytes_read == originalBytes;
+    }
+    av_packet_free(&packet);
+    io->seek = originalTestSeek;
+    avio_closep(&io);
+    return expect(ok, "page_loss_input_position_and_reads",
+        "offset=" + std::to_string(saved) + " loss=" + std::to_string(expectedLoss) +
+        " fault=" + std::to_string(static_cast<int>(fault)));
+}
+
 int runPinnedHandoff(const std::filesystem::path& fixtures) {
     const auto input = fixtures / L"gen_medium_2500ms.opus";
     if (!std::filesystem::is_regular_file(input)) {
@@ -520,6 +583,18 @@ int runPinnedHandoff(const std::filesystem::path& fixtures) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string_view(argv[1]) == "--page-loss-io") {
+        const auto clean = std::filesystem::u8path(argv[2]);
+        const auto gap = std::filesystem::u8path(argv[3]);
+        bool ok = packetObservationIo(clean, 0, false);
+        ok &= packetObservationIo(gap, 0, true);
+        ok &= packetObservationIo(gap, 8, true);
+        ok &= packetObservationIo(gap, -1, true);
+        ok &= packetObservationIo(gap, 8, false, SeekFault::Restore);
+        ok &= packetObservationIo(gap, -1, false, SeekFault::Inspect);
+        ok &= packetObservationIo(gap, -1, false, SeekFault::Unsupported);
+        return ok ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--pinned-handoff") {
         return runPinnedHandoff(std::filesystem::u8path(argv[2]));
     }
