@@ -1,5 +1,24 @@
 # Accepted runtime and development checkout
 
+## G.711 in WAV and AU, and PCM in AVI, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-g711-avi-pcm.json)
+pins Bridge source `768e164b`. A proven cut in the selected audio now preserves
+every complete sample frame and records `pcm_extent_mismatch`. A complete AVI
+movie with a truncated classic seek index can still be read in full. In G.711
+RF64, a terminal alignment byte counted by the muxer is excluded when the
+physical layout and sample counts identify it. [Frame-count policy](AveMediaBridge_FrameCountPolicy.md#g711-in-wav-and-au-and-native-pcm-in-avi)
+
+Qualification covered 704 G.711 imports, 878 AVI PCM imports and 168 additional
+AVI imports using partially truncated indexes on files from the reference corpus. The three 40-minute
+G.711 controls matched the reference PCM in full. All 28 public exports and
+their ordinals and the four FFmpeg libraries match the
+[preceding runtime](../tools/runtime/accepted-runtime-20261130-aifc-pcm.json).
+The clean main build and the pinned DLL each passed 40 available Release
+tests. Nine tests require historical media absent from this checkout. The
+standalone reader demux test also passed all 12 checks on a generated AAC/M4A
+with its index at the front. Test target linkage is recorded at `5ef39255`.
+
 ## Native 16-bit AIFF-C and AIFF block padding, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-aifc-pcm.json)
