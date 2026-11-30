@@ -1,5 +1,25 @@
 # Accepted runtime and development checkout
 
+## Native PCM extent in AIFF, RF64, Wave64 and CAF, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-native-pcm-extent.json) pins
+Bridge source `15c6d87d`. For supported native 16-bit mono and stereo
+streams, the importer can derive the audio frame count from the physical PCM
+data block before decoding. For these verified layouts, truncated data and inconsistent declarations
+preserve the complete PCM frames and emit `pcm_extent_mismatch`.
+In an unverified Wave64 layout with a vendor chunk and no explicit frame
+count, a recording cut short on a complete frame can still open without
+a partial-import warning. This also occurs with the preceding runtime.
+[Frame count and fallback policy](AveMediaBridge_FrameCountPolicy.md#native-16-bit-pcm-in-aiff-rf64-wave64-and-caf)
+
+On five 40-minute sources, the first progressive waveform appeared in
+0.30–0.39 s in the Windows application. All five matched the reference PCM
+and final view. The same runtime preserved expected frame counts and hashes
+on 69 short inputs. The Release test suite passed 38 cases and skipped nine
+requiring external historical fixtures. All four FFmpeg binaries and the 28
+public C export names and ordinals match the
+[previous runtime](../tools/runtime/accepted-runtime-20261130-ogg-opus-crc.json).
+
 ## Rejected Ogg Opus audio pages, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-ogg-opus-crc.json)
