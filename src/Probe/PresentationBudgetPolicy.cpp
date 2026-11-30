@@ -314,6 +314,8 @@ const char* presentationTotalSourceName(PresentationTotalSource source) noexcept
             return "eac3_sequential_presentation";
         case PresentationTotalSource::ExactPacketPresentation:
             return "exact_packet_presentation";
+        case PresentationTotalSource::MpegTsPrivateAac:
+            return "mpegts_private_aac_complete_frames";
     }
     return "none";
 }

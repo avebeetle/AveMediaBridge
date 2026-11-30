@@ -54,6 +54,23 @@ Unsafe estimates may still be useful for progress UI or provisional Loading layo
 
 Coverage is always driven by real decoded chunks. The policy never creates fake silence, fake samples, or artificial right-tail audio.
 
+### Very short HDMV recordings with unlabeled AAC-LC
+
+If ordinary FFmpeg audio discovery finds no track, the path-based probe and
+streaming importer can examine a seekable HDMV transport with 192-byte packets,
+up to 64 KiB. The current, single-program PAT/PMT and their checksums must
+agree on one descriptor-free private stream. Each of at least two and at most
+64 complete AAC-LC units from its PES packets must decode strictly to 1024
+samples at a consistent rate and mono or stereo channel count. Discontinuity
+with proven loss, an incomplete last unit, ambiguous private streams and
+conflicting registration do not establish this evidence.
+
+When accepted, the probe's exact extent uses the counted decoded units. The
+normal importer verifies its actual physical and written frame counts against
+the same evidence. A file recognized by ordinary stream selection retains
+its existing route. This fallback does not change the original file or guess
+AAC from an interior sync pattern.
+
 ### CAF with Apple Lossless packets
 
 The optional pinned-source CAF inspector can establish the initial scale during the

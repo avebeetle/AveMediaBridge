@@ -17,6 +17,7 @@
 #include "../Ffmpeg/FfmpegStreamSelection.hpp"
 #include "Input/DemuxSession.hpp"
 #include "MpegTsAacPartialShape.hpp"
+#include "MpegTsPrivateAac.hpp"
 #include "Input/ReaderInputError.hpp"
 
 #include <cmath>
@@ -1450,7 +1451,10 @@ static FastProbeResult runFastProbeImpl(
 
     result.streamInfoFound = true;
     auto selection = Ffmpeg::selectBestAudioStreamWithFirstAudioFallback(context);
-    if (selection.usedFirstAudioFallback && recoverTinyTransportAacShape(context))
+    TotalPresentationEvidence privateAac;
+    if (selection.streamIndex < 0 && !source.isStable())
+        privateAac = discoverShortPrivateAac(context);
+    if (privateAac.frames || (selection.usedFirstAudioFallback && recoverTinyTransportAacShape(context)))
         selection = Ffmpeg::selectBestAudioStreamStrict(context);
     fillFastStreamDetails(result, context);
     if (selection.streamIndex < 0) {
@@ -1495,6 +1499,22 @@ static FastProbeResult runFastProbeImpl(
     }
     fillFastSelectedAudio(result, audioStream, decoder);
     estimateFastDurationAndFrames(result, context, audioStream);
+    if (privateAac.frames) {
+        auto& doc = result.document;
+        result.totalPresentation = privateAac;
+        doc.decodedSampleFramesBeforeCorrection = doc.decodedSampleFrames;
+        doc.decodedSampleFrames = static_cast<std::int64_t>(privateAac.frames);
+        doc.decodedSampleFramesSource = presentationTotalSourceName(privateAac.source);
+        doc.decodedSampleFramesKind = "exact";
+        doc.decodedSampleFramesTrust = "authoritative";
+        doc.frameCountPolicyReason = "all complete private AAC access units decoded at one sample rate";
+        doc.durationKind = "exact";
+        doc.durationEstimationMethod = "from_verified_private_aac_frames";
+        doc.durationSec = static_cast<double>(privateAac.frames) / privateAac.sampleRate;
+        updateEstimatedDecodedBytes(doc);
+        result.mediaOpenAssessment = assessMediaOpen(doc, privateAac, true);
+        return result;
+    }
     if (isStandaloneVorbis(context, audioStream)) {
         finalizeFrameCountTrustPolicy(result, audioStream);
         resolveVorbisProbe(result, context, audioStream, source, preparedVorbis);

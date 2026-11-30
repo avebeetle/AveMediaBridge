@@ -5,6 +5,7 @@
 #include "../Input/DemuxSession.hpp"
 #include "../Input/ObservedTransportInput.hpp"
 #include "../Probe/MpegTsAacPartialShape.hpp"
+#include "../Probe/MpegTsPrivateAac.hpp"
 #include "../Import/MpegTsAacFrames.h"
 #include "../Import/MpegTsAacPrefix.hpp"
 #include "../Input/StableInputContract.hpp"
@@ -1634,9 +1635,14 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     fillStreamingSourceInfo(result, formatContext, path);
 
     auto selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
-    if (selection.streamIndex < 0 && observedTransport &&
-        Probe::recoverTinyTransportAacShape(formatContext)) {
-        selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
+    Probe::TotalPresentationEvidence privateAac;
+    if (selection.streamIndex < 0 && observedTransport) {
+        if (Probe::recoverTinyTransportAacShape(formatContext)) {
+            selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
+        } else if (!source.isStable()) {
+            privateAac = Probe::discoverShortPrivateAac(formatContext);
+            if (privateAac.frames) selection = Ffmpeg::selectBestAudioStreamStrict(formatContext);
+        }
     }
     fillStreamingProbeDetails(result, formatContext);
     if (selection.streamIndex < 0) {
@@ -1660,7 +1666,18 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
     Vorbis::Plan localPlan;
     const auto& linkPlan = preparedVorbis ? *preparedVorbis : localPlan;
     bool decodeVorbisLinks = false;
-    if (Probe::isStandaloneVorbis(formatContext, audioStream)) {
+    if (privateAac.frames) {
+        result.totalPresentationEvidence = privateAac;
+        result.diskPreflightEstimateKnown = true;
+        result.preflightEstimatedFrames = privateAac.frames;
+        result.preflightEstimatedBytes = privateAac.frames * codecpar->ch_layout.nb_channels * sizeof(float);
+        result.preflightEstimateKind = "exact";
+        result.source.durationSeconds = static_cast<double>(privateAac.frames) / privateAac.sampleRate;
+        result.presentationBudgetKnown = true;
+        result.presentationBudgetFrames = privateAac.frames;
+        result.presentationBudgetSource = privateAac.source;
+        result.presentationBudgetReason = "verified_complete_private_aac_units";
+    } else if (Probe::isStandaloneVorbis(formatContext, audioStream)) {
         const auto status = preparedVorbis
             ? (linkPlan.unsupportedChannels ? Vorbis::Status::UnsupportedChannels : Vorbis::Status::Ok)
             : Probe::probeVorbisLinks(formatContext->pb, localPlan);
@@ -1936,6 +1953,12 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
             cleanup();
             return result;
         }
+    }
+    if (privateAac.frames && (result.physicalInputFrames != privateAac.frames ||
+        nonNegativeToUint64(result.framesWritten) != privateAac.frames || result.rejectedInputFrames ||
+        result.incompleteAudioReason || result.decoderSkippedFrame || result.decode.invalidPacketsSkipped)) {
+        result.error = "Decoded audio differs from the verified private AAC track.";
+        return result;
     }
     if (linkPlan.frames > 0 && result.framesWritten != linkPlan.frames) {
         result.error = "Vorbis decode did not cover the verified presentation";
