@@ -1,5 +1,27 @@
 # Accepted runtime and development checkout
 
+## Short HDMV AAC and Ogg Opus, 2026-11-30
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261130-short-aac-ogg-opus.json)
+pins the combined source `85830c95`. If normal track selection fails for a short HDMV
+transport, the importer can recognize AAC from consistent program tables and complete
+audio frames. All 34 previously rejected recordings opened with the expected 2048
+frames per channel in both the probe and the decoded output. Across 333 intact
+transport fixtures, direct import and import after a probe returned the expected PCM.
+
+A protected local path can reuse verified Ogg Opus length. During import the bridge
+checks suspicious boundaries in the selected audio stream. A proven missing audio
+page yields the decoded PCM and a partial-import reason. For 29 Ogg inputs both
+import paths matched the standalone decoder. All nine known page removals on the selected
+track yielded the reason. A present page with an invalid CRC can still be discarded
+silently by FFmpeg. When loss is immediately before the final page, the original end
+trim can be unknowable.
+
+The merged Release DLL passed 37 CTests and six targeted repeat tests. Nine tests
+skipped for unavailable historical media. The 28 public C exports and their ordinals,
+and all four FFmpeg DLL hashes, match the
+[previous release](../tools/runtime/accepted-runtime-20261130-ts-aac-recovery.json).
+
 ## Selected AAC recovery in TS, M2TS and MTS, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-ts-aac-recovery.json) pins Bridge `5b6c233d`.

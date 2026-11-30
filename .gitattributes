@@ -17,6 +17,7 @@ tools/runtime/accepted-runtime-20261125-vob-ac3-integrity.json text eol=lf
 tools/runtime/accepted-runtime-20261129-deferred-waveform.json text eol=lf
 tools/runtime/accepted-runtime-20261129-flv-mp3-prefix.json text eol=lf
 tools/runtime/accepted-runtime-20261130-ts-aac-recovery.json text eol=lf
+tools/runtime/accepted-runtime-20261130-short-aac-ogg-opus.json text eol=lf
 
 *.bat text eol=crlf
 
