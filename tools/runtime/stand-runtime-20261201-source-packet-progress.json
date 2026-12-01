@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "baselineId": "stand-source-packet-progress-20261201",
+  "qualification": "stand",
+  "snapshotRelativeToBridge": "out/runtime-stands/2026-12-01-source-packet-progress",
+  "previousRuntime": "tools/runtime/accepted-runtime-20261130-g711-avi-pcm.json",
+  "bridgeSourceReference": {
+    "commit": "d7c04327d3f70d49105161b73f0703d84061456d",
+    "qualifiedSourceArchiveRelativeToSnapshot": "evidence/bridge-source.zip",
+    "qualifiedSourceArchiveSha256": "33BE57E846CA7C7C9FE6B394A720C65A52DDC7CE3664B8A9E52DFD7EC4E6D948"
+  },
+  "dependencies": {
+    "ffmpeg": "7.1.4",
+    "runtimeAndNotices": "Unchanged from previousRuntime",
+    "libogg": "1.3.5",
+    "libvorbis": "1.3.7"
+  },
+  "files": [
+    {
+      "path": "Modules/AveMediaBridge.dll",
+      "bytes": 965632,
+      "sha256": "F4281CE3D2CCCEFBAA17E89BA785D59B0FB12AF84DBC0DECA60115DDC5E03733"
+    },
+    {
+      "path": "Lib/ffmpeg/avcodec-61.dll",
+      "bytes": 2487808,
+      "sha256": "668D89DF99681A715E63E199D046DBACDD150BBFB585AB132579252F9696E6E8"
+    },
+    {
+      "path": "Lib/ffmpeg/avformat-61.dll",
+      "bytes": 1657344,
+      "sha256": "790A9000788D54B1EFAFE90C0217124941B43FE68B215BF9E5EB972D9229CE09"
+    },
+    {
+      "path": "Lib/ffmpeg/avutil-59.dll",
+      "bytes": 2098176,
+      "sha256": "757F0A7C58F6B0BC30763DD25CCF68BF35D560173E425032F39C03B0CCE0B38B"
+    },
+    {
+      "path": "Lib/ffmpeg/swresample-5.dll",
+      "bytes": 743936,
+      "sha256": "343B16190A48ADABDC2641062E06CABB25A03F1B4B25D3845B63AB8E08E476E1"
+    }
+  ],
+  "bridgeBuild": {
+    "toolchain": "MSVC 19.44 x64, Windows SDK 10.0.19041.0, Ninja Release /MD /EHsc /O2 /Ob2 /DNDEBUG",
+    "configure": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAVEMEDIABRIDGE_FFMPEG_ROOT=<qualified-sdk> -DAVEMEDIABRIDGE_XIPH_ARCHIVES=<previous-snapshot>/sources",
+    "build": "cmake --build build --target AveMediaBridge AveMediaBridgeReaderImportAbiTests"
+  },
+  "qualificationEvidence": {
+    "ctest": "evidence/bridge-ctest-release.log",
+    "testsPassed": 9,
+    "legacyExportNamesAndOrdinals": 28,
+    "checks": [
+      "Append-only import callback with a 72-byte legacy prefix",
+      "Source offsets for Matroska/AAC, CAF/ALAC, VOB/AC-3 and unproven native PCM",
+      "Concurrent imports, cancellation and PCM recovery"
+    ]
+  }
+}
