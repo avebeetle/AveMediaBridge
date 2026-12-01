@@ -1,5 +1,20 @@
 # Accepted runtime and development checkout
 
+## Container read progress during import, 2026-12-01
+
+The [runtime receipt](../tools/runtime/accepted-runtime-20261201-source-packet-progress.json)
+pins Bridge source `d7c04327`. During a sequential import, the progress callback
+can report the byte offset of the selected audio packet and the size of the
+open file. AveVoice uses this to show progress while the waveform is deferred.
+The offset comes from packets already sent to the decoder. Some VOB packets
+have no position, so progress holds until the next positioned packet. Import
+completion and the number of decoded audio frames are reported separately.
+
+The nine tests listed in the receipt were rerun against the packaged DLL.
+Traces from Matroska/AAC, CAF/ALAC, VOB/AC-3 and AIFF/PCM are in the snapshot.
+The 72-byte legacy callback prefix, 28 export names and ordinals, and four
+FFmpeg DLL identities match the [previous release](../tools/runtime/accepted-runtime-20261130-g711-avi-pcm.json).
+
 ## G.711 in WAV and AU, and PCM in AVI, 2026-11-30
 
 The [runtime receipt](../tools/runtime/accepted-runtime-20261130-g711-avi-pcm.json)

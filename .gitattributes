@@ -22,6 +22,7 @@ tools/runtime/accepted-runtime-20261130-ogg-opus-crc.json text eol=lf
 tools/runtime/accepted-runtime-20261130-native-pcm-extent.json text eol=lf
 tools/runtime/accepted-runtime-20261130-aifc-pcm.json text eol=lf
 tools/runtime/accepted-runtime-20261130-g711-avi-pcm.json text eol=lf
+tools/runtime/accepted-runtime-20261201-source-packet-progress.json text eol=lf
 
 *.bat text eol=crlf
 
