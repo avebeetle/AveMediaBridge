@@ -21,6 +21,11 @@ typedef struct AveMediaBridgeImportProgress {
     int sampleRate;
     int channels;
     uint32_t flags;
+    /* Optional tail, read only when structSize covers both fields. The byte
+       position of a selected audio packet in a sequential local container.
+       sourceFileBytes == 0 means unavailable. This is separate from PCM progress. */
+    uint64_t sourcePacketOffset;
+    uint64_t sourceFileBytes;
 } AveMediaBridgeImportProgress;
 
 typedef void (AVEMEDIABRIDGE_CALL *AveMediaBridgeProgressCallback)(

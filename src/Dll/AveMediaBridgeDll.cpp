@@ -215,6 +215,19 @@ struct StreamingImportCallbacks {
     std::int64_t lastProgressFrames = -1;
     bool progressEmitted = false;
     DraftWaveformState waveform;
+    std::uint64_t sourceFileBytes = 0;
+    std::int64_t lastSourcePacketOffset = -1;
+
+    void observeSelectedPacket(std::int64_t position) {
+        // Parsed frames can share a block or lack a new packet position (VOB).
+        if (!sourceFileBytes || position < 0) return;
+        if (position < lastSourcePacketOffset || static_cast<std::uint64_t>(position) >= sourceFileBytes) {
+            sourceFileBytes = 0;
+            lastSourcePacketOffset = -1;
+            return;
+        }
+        lastSourcePacketOffset = position;
+    }
 };
 
 struct FullScaleClipDiagnostic {
@@ -1002,6 +1015,10 @@ bool emitImportProgress(
     progress.sampleRate = result.sampleRate;
     progress.channels = result.channels;
     progress.flags = forceFinal ? 1u : 0u;
+    if (callbacks->lastSourcePacketOffset >= 0) {
+        progress.sourcePacketOffset = static_cast<std::uint64_t>(callbacks->lastSourcePacketOffset);
+        progress.sourceFileBytes = callbacks->sourceFileBytes;
+    }
 
     try {
         callbacks->onProgress(&progress, callbacks->userData);
@@ -1850,6 +1867,17 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
         };
         Probe::OggOpusPageLoss opusPageLoss(formatContext, audioStream);
         Probe::AviPcmIntegrity aviPcm(formatContext, audioStream);
+        const auto& container = result.source.formatName;
+        const bool positionedAudio = (container == "matroska,webm" && codecpar->codec_id == AV_CODEC_ID_AAC) ||
+            (container == "caf" && codecpar->codec_id == AV_CODEC_ID_ALAC) || dvdAc3 ||
+            physical.preserveWholeFrames || physical.deferLoadingExtent ||
+            (container == "avi" && std::strncmp(avcodec_get_name(codecpar->codec_id), "pcm_", 4) == 0);
+        if (callbacks && callbacks->onProgress && positionedAudio && formatContext->pb &&
+            (formatContext->pb->seekable & AVIO_SEEKABLE_NORMAL)) {
+            // Query the size of the already-open source, never the transient I/O cursor.
+            callbacks->sourceFileBytes = source.isStable() ? source.stableSource()->byteSize :
+                nonNegativeToUint64(avio_size(formatContext->pb));
+        }
         const bool flvMp3 = Probe::isFlvMp3(formatContext, audioStream);
         Probe::FlvMp3Packets flvPackets;
         const bool transportAac = observedTransport && codecpar->codec_id == AV_CODEC_ID_AAC &&
@@ -1924,6 +1952,7 @@ StreamingImportResult runStreamingSessionImportToLiveFile(
                         av_shrink_packet(packet, aligned);
                     }
                 }
+                if (callbacks) callbacks->observeSelectedPacket(packet->pos);
                 const int decodeRet =
                     sendStreamingPacketAndReceive(
                         decoderContext,
